@@ -219,3 +219,47 @@
 - **环境/进程**：未启动/停止任何 `cm_dev` 容器；测试夹具启动并停止 `cmh_local-postgres-1`；临时测试库已删除。
 - **下一步**：`M1-04`（独立 Saver 迁移和连接池）前置 M1-02 已通过，按 Demo A 最短路径下一步做 M1-04。复验命令：
   `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-03`
+
+
+## 2026-12-21 19:06 (GMT+8) — M1-04 / 20261221-190106-m1-04
+
+- **任务与轮次**：`M1-04` 独立 Saver 迁移和连接池 / `20261221-190106-m1-04` / 2026-12-21 19:01:06 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-04`、`M1-01`、`M1-02`、`M1-03` 均为 passed；开工时 `HEAD=b49c9bf` 工作树干净；`infra/`、`.env`、`.env.test`、`cm_dev` 容器/卷与数据库未重置。
+- **状态**：`passed`
+- **基线**：`b49c9bf`（`main`）。
+- **实际修改**：
+  - `backend/app/core/config.py`：新增独立检查点配置 `CHECKPOINT_DB_HOST/PORT/DB/DB_USER/APP_PASSWORD/MIGRATOR_USER/MIGRATOR_PASSWORD/POOL_MIN_SIZE/POOL_MAX_SIZE/POOL_TIMEOUT_SEC/CONNECT_TIMEOUT_SEC`；兼容别名 `CHECKPOINT_DB_NAME`、`CHECKPOINT_DB_PASSWORD`、`CHECKPOINT_APP_USER`；主/别名双写冲突或应用角色与迁移角色相同时拒绝启动，错误消息不包含任何密钥值；`SecretStr` 掩码；提供 `checkpoint_app_conninfo()` / `checkpoint_migrator_conninfo()`；池范围强制 `1 <= min <= max <= 4`。
+  - `backend/app/agent/checkpoint.py`：
+    - `create_checkpoint_pool`：psycopg 3 异步池，`autocommit=True`、`dict_row`、`prepare_threshold=0`，连接超时与池等待有界，默认/上限 1–4；未打开池不发网络连接。
+    - `open_checkpoint_runtime`：打开池、构造 `AsyncPostgresSaver`，启动仅通过公开 Saver API 执行固定探针图读写验证（`verify_checkpoint_read_write`，用后调用 `adelete_thread` 清理），不执行任何 DDL；失败关闭池并抛 `CheckpointStartupError`。
+    - `ThreadAuthorizer`：所有读写先解析租户上下文并生成服务端作用域线程键 `cm:<tenant_hex>:<thread_id>`；`cm_thread_owners` 注册表原子占用并校验归属，跨店访问抛 `CrossTenantThreadError`，缺失/非法租户抛 `MissingTenantContextError`，均通过可注入 `SecurityEventSink` 记录脱敏安全事件（`checkpoint_cross_tenant_denied` / `checkpoint_tenant_context_missing`），审计失败不削弱拒绝。
+    - `AuthorizedGraph`：图封装层统一注入服务端线程键，拒绝调用方在 `configurable.thread_id` 中覆盖；封装 `ainvoke` / `aget_state` / `aupdate_state` / `aget_state_history`。
+    - `build_probe_graph` 为确定性单节点固定探针图。
+  - `backend/app/agent/checkpoint_migration.py`：独立迁移模块。仅允许以 `CHECKPOINT_MIGRATOR_USER` 身份运行（先校验 `current_user`），执行 `await AsyncPostgresSaver.setup()`；创建 `cm_thread_owners` 注册表；显式撤销 PUBLIC/应用角色的库/模式 CREATE 权限，授予运行角色 CONNECT/TEMPORARY、public USAGE、Saver 运行表 SELECT/INSERT/UPDATE/DELETE、只读 `checkpoint_migrations`、仅追加 `cm_thread_owners`（禁止 UPDATE/DELETE），并配置迁移角色默认权限；通过 `has_*_privilege` 验证运行角色 DML 生效、DDL 为否、无越权写账本/注册表；重复执行幂等且不破坏已有断点。
+  - `scripts/migrate_checkpoint.py`：独立迁移 CLI，支持 `--env-file`（只读取未在进程中设置的 `CHECKPOINT_*`），输出脱敏 JSON 摘要；Windows 下使用 SelectorEventLoop；配置校验错误只打印错误消息文本不含输入值。
+  - `backend/pyproject.toml`、`backend/requirements.lock`：新增并锁定 `langgraph==1.3.5`、`langgraph-checkpoint-postgres==3.3.0`、`psycopg[binary,pool]==3.3.10`（`psycopg-pool==3.3.4`）及其锁定传递依赖；`pip check` 通过。
+  - `scripts/verify.py`：新增 `M1-04` 任务映射（17 个测试文件、`min_tests=150`）；新增 `F13` 故障映射；`F17` 映射扩展为事务隔离 + Saver 线程隔离两项测试。
+  - `tests/unit/test_checkpoint_config.py`（29 项）：检查点默认配置、兼容别名生效与冲突拒绝（含密钥不泄露断言）、池边界与角色分离、DSN 构造/密钥掩码、线程键校验与隔离、`AuthorizedGraph` 作用域注入及拒绝调用方 `thread_id`。
+  - `tests/integration/test_m1_04_checkpoint_saver.py`（6 项，隔离 `cmh_local` 临时库）：从零迁移与幂等、运行角色 DML 成功/DDL 与内部表越权写入被拒、表属主为迁移角色；连接池 4 上限/超时/释放恢复及 `autocommit`/`dict_row`；固定图跨三次独立运行时实例/重启读回同一租户线程并保留后续字段；跨店与缺失/非法租户上下文被拒且 `iam.security_events` 落库、租户 A 状态不受影响；F13 注入（撤销运行角色写权限）后断点不前进/无未提交状态/恢复后从上一提交点单写推进；CLI 迁移真实子进程幂等与冲突拒绝且不泄露密钥。
+  - `.harness/state.json`、`.harness/progress.md`。
+- **环境/迁移影响**：
+  - 安装锁定依赖到 `D://conda3//envs//commercemind`；未新增数据库迁移文件，未修改 `infra/` 配置、`.env`、`.env.test` 或数据卷。
+  - 按附录 A.7 使用临时回环端口代理（`127.0.0.1:15433`，一次性 `alpine/socat:latest` 容器，结束后已停止并删除）把独立迁移 CLI 应用到 `cm_dev` 的 `cm_checkpoint` 库：2026-12-21 19:04 左右成功，`schema_version=9`，5 张表（`checkpoints`、`checkpoint_blobs`、`checkpoint_writes`、`checkpoint_migrations`、`cm_thread_owners`），属主 `cm_checkpoint_migrator`；容器内 `psql` 验证运行角色 `cm_checkpoint` 可连接且 `CREATE TABLE` 被拒。未输出密钥，未修改 `cm_dev` 业务库/Redis/MinIO/其他中间件；`cm_dev` 18 个常驻容器保持 Up(healthy)。
+- **验证**：
+  1. `D://conda3//envs//commercemind//python.exe scripts\doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-190106-m1-04/doctor.json`、`doctor.exit`。
+  2. `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-04 --run-id 20261221-190106-m1-04` → exit 0；**153/153 通过**（后端 pytest：128 单元 + 25 集成；0 跳过）。证据：`.harness/runs/20261221-190106-m1-04/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`。
+  3. `verify.py --fault F13 --run-id 20261221-190227-f13` → exit 0；1/1 通过。证据：`.harness/runs/20261221-190227-f13/`。
+  4. `verify.py --fault F17 --run-id 20261221-190239-f17` → exit 0；2/2 通过（`test_m1_01...` 事务 + `test_m1_04...` Saver 线程隔离/安全事件）。证据：`.harness/runs/20261221-190239-f17/`。
+  5. 回归：`verify.py --task M1-03 --run-id 20261221-190422-m1-03-r2` → exit 0；138/138 通过（后端 118 + 前端 20，类型检查与构建通过）。证据：`.harness/runs/20261221-190422-m1-03-r2/`。
+  6. `cm_dev` 检查点迁移复核（真实环境）：CLI JSON 摘要 + `docker exec psql` 表/属主/权限检查记录于 `.harness/runs/20261221-190106-m1-04/cm-dev-checkpoint-migration.txt`（无密钥）。
+  7. 临时测试库均 `finally` 删除；`cmh_local` 已停止、卷保留；临时代理容器已停止并删除；`cm_dev` 容器保持运行，未重置任何数据库。
+- **证据**：`.harness/runs/20261221-190106-m1-04/`、`.harness/runs/20261221-190227-f13/`、`.harness/runs/20261221-190239-f17/`、`.harness/runs/20261221-190422-m1-03-r2/`；`backend/app/core/config.py`、`backend/app/agent/checkpoint.py`、`backend/app/agent/checkpoint_migration.py`、`scripts/migrate_checkpoint.py`、`tests/unit/test_checkpoint_config.py`、`tests/integration/test_m1_04_checkpoint_saver.py`、`backend/requirements.lock`。
+- **遗留与风险 / 未执行项**：
+  - F13 本轮覆盖 Saver 单写持久化层（断点写入失败不推进、恢复后单写推进）；T1/T2 业务事务恢复、草稿激活、既有回执核查由 M1-06/M6-02 验收。
+  - 检查点运行时与 `AuthorizedGraph` 尚未接入 FastAPI `main.py` 启动流程或聊天 API；按任务顺序由 M1-06 会话/run 与 M4-07 主图集成，当前通过运行时函数与真实 PostgreSQL 验收。
+  - 线程归属依赖应用层 `ThreadAuthorizer`/`AuthorizedGraph` 封装及 `cm_thread_owners` 注册表（未依赖业务库 RLS 推断 Saver 权限）；所有未来图入口必须经 `AuthorizedGraph` 或同一授权器，禁止绕过使用裸 Saver。
+  - 迁移 `0002`/`0003` 仍未应用到 `cm_dev` 的 `commercemind` 业务库；本轮只迁移了隔离的 `cm_checkpoint` 库（符合附录 A.7），未重置任何数据库。
+  - `INF-01` 原有待验证项保留：Langfuse 真实 Trace 写入、Span 业务落库。
+  - 未验证真实浏览器/SSE、真实订单归属、`platform_admin` 限时跨租户授权；用户提供的 DeepSeek API Key 未写入任何文件/日志/状态；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
+- **下一步**：`M1-06`（会话归属、消息、run 与短事务）前置 M1-04 已通过，按 Demo A 最短路径下一步做 M1-06。复验命令：
+  `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-04`

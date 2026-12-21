@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 
@@ -45,11 +45,70 @@ class Settings(BaseSettings):
     db_pool_timeout_sec: float = 5.0
     db_health_timeout_sec: float = 2.0
 
+    # Dedicated LangGraph checkpoint database (cm_checkpoint). Runtime uses the
+    # app role; only the independent migration script runs as the migrator role.
+    checkpoint_db_host: str = "postgres"
+    checkpoint_db_port: int = Field(default=5432, ge=1, le=65535)
+    checkpoint_db: str = "cm_checkpoint"
+    checkpoint_db_user: str = "cm_checkpoint"
+    checkpoint_app_password: SecretStr = SecretStr("")
+    checkpoint_migrator_user: str = "cm_checkpoint_migrator"
+    checkpoint_migrator_password: SecretStr = SecretStr("")
+    checkpoint_pool_min_size: int = Field(default=1, ge=1, le=4)
+    checkpoint_pool_max_size: int = Field(default=4, ge=1, le=4)
+    checkpoint_pool_timeout_sec: float = Field(default=5.0, gt=0)
+    checkpoint_connect_timeout_sec: int = Field(default=5, ge=1, le=60)
+
+    # Legacy aliases kept for application compatibility. Conflicts with the
+    # primary CHECKPOINT_* variables refuse startup without printing values.
+    checkpoint_db_name: str | None = None
+    checkpoint_db_password: SecretStr | None = None
+    checkpoint_app_user: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=None,
         case_sensitive=False,
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def _resolve_checkpoint_aliases(self) -> "Settings":
+        fields = self.model_fields_set
+        if self.checkpoint_db_name:
+            if self.checkpoint_db_name != self.checkpoint_db:
+                if "checkpoint_db" in fields:
+                    raise ValueError(
+                        "CHECKPOINT_DB conflicts with legacy CHECKPOINT_DB_NAME"
+                    )
+                self.checkpoint_db = self.checkpoint_db_name
+        if self.checkpoint_app_user:
+            if self.checkpoint_app_user != self.checkpoint_db_user:
+                if "checkpoint_db_user" in fields:
+                    raise ValueError(
+                        "CHECKPOINT_DB_USER conflicts with legacy CHECKPOINT_APP_USER"
+                    )
+                self.checkpoint_db_user = self.checkpoint_app_user
+        legacy_password = (
+            self.checkpoint_db_password.get_secret_value()
+            if self.checkpoint_db_password is not None
+            else ""
+        )
+        app_password = self.checkpoint_app_password.get_secret_value()
+        if legacy_password:
+            if app_password and app_password != legacy_password:
+                raise ValueError(
+                    "CHECKPOINT_APP_PASSWORD conflicts with legacy CHECKPOINT_DB_PASSWORD"
+                )
+            self.checkpoint_app_password = SecretStr(legacy_password)
+        if self.checkpoint_pool_min_size > self.checkpoint_pool_max_size:
+            raise ValueError(
+                "CHECKPOINT_POOL_MIN_SIZE must not exceed CHECKPOINT_POOL_MAX_SIZE"
+            )
+        if self.checkpoint_db_user == self.checkpoint_migrator_user:
+            raise ValueError(
+                "CHECKPOINT_DB_USER must differ from CHECKPOINT_MIGRATOR_USER"
+            )
+        return self
 
     def sqlalchemy_url(self) -> URL:
         """Runtime application connection URL (cm_app by default)."""
@@ -77,6 +136,35 @@ class Settings(BaseSettings):
             database=self.postgres_db,
         )
 
+    def checkpoint_app_conninfo(self) -> str:
+        """psycopg conninfo for the checkpoint runtime role.
+
+        Never log or serialize the returned string: it contains the password.
+        """
+        password = self.checkpoint_app_password.get_secret_value()
+        if not password:
+            raise ValueError("CHECKPOINT_APP_PASSWORD is not configured")
+        return _checkpoint_conninfo(
+            host=self.checkpoint_db_host,
+            port=self.checkpoint_db_port,
+            dbname=self.checkpoint_db,
+            user=self.checkpoint_db_user,
+            password=password,
+        )
+
+    def checkpoint_migrator_conninfo(self) -> str:
+        """psycopg conninfo for the independent checkpoint migration role."""
+        password = self.checkpoint_migrator_password.get_secret_value()
+        if not password:
+            raise ValueError("CHECKPOINT_MIGRATOR_PASSWORD is not configured")
+        return _checkpoint_conninfo(
+            host=self.checkpoint_db_host,
+            port=self.checkpoint_db_port,
+            dbname=self.checkpoint_db,
+            user=self.checkpoint_migrator_user,
+            password=password,
+        )
+
     def allowed_origins(self) -> frozenset[str]:
         """Trusted browser origins for cookie-authenticated auth endpoints."""
         return frozenset(
@@ -84,6 +172,20 @@ class Settings(BaseSettings):
             for part in self.auth_allowed_origins.split(",")
             if part.strip()
         )
+
+
+def _checkpoint_conninfo(
+    *, host: str, port: int, dbname: str, user: str, password: str
+) -> str:
+    from psycopg.conninfo import make_conninfo
+
+    return make_conninfo(
+        host=host,
+        port=port,
+        dbname=dbname,
+        user=user,
+        password=password,
+    )
 
 
 @lru_cache(maxsize=1)

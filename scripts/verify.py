@@ -177,20 +177,63 @@ TASK_SPECS: dict[str, dict] = {
             "Cookie 流程使用 FastAPI TestClient（HTTPS 基址）验证属性与行为；未运行真实浏览器/端到端点击；业务 SSE、订单归属与检索仍由 M4-04/M6-01 等后续任务验收",
         ],
     },
+    "M1-04": {
+        "title": "独立 Saver 迁移和连接池",
+        "tests": [
+            "tests/unit/test_health.py",
+            "tests/unit/test_doctor.py",
+            "tests/unit/test_verify_contract.py",
+            "tests/unit/test_db_config.py",
+            "tests/unit/test_readiness.py",
+            "tests/unit/test_tenant_context.py",
+            "tests/unit/test_passwords.py",
+            "tests/unit/test_tokens.py",
+            "tests/unit/test_rbac.py",
+            "tests/unit/test_authorization.py",
+            "tests/unit/test_csrf.py",
+            "tests/unit/test_checkpoint_config.py",
+            "tests/integration/test_m0_02_database.py",
+            "tests/integration/test_m1_01_tenants_rls.py",
+            "tests/integration/test_m1_02_auth_rotation.py",
+            "tests/integration/test_m1_03_auth_http.py",
+            "tests/integration/test_m1_04_checkpoint_saver.py",
+        ],
+        "min_tests": 150,
+        "mode": "unit+integration",
+        "env": {"CMH_TEST_STACK": "1"},
+        "boundaries": [
+            "真实执行：pytest 单元测试 + 隔离 cmh_local PostgreSQL 临时检查点库：独立迁移角色执行 AsyncPostgresSaver.setup() 并显式授权，运行角色读写成对 Saver 表有效、DDL 被拒；psycopg 异步池 1-4 上限、autocommit=True、dict_row；固定图跨进程重启后读回同一租户线程；跨店与缺失租户上下文被拒并落库安全事件",
+            "F13 以撤销运行角色写权限模拟断点保存失败，验证旧断点保持、未提交状态不可见、恢复后从上一提交点单写推进；T1/T2 业务事务恢复与草稿激活在 M1-06/M6-02 验收；未修改 cm_dev 业务库",
+        ],
+    },
 }
 
 FAULT_SPECS: dict[str, dict] = {
-    "F17": {
-        "title": "F17 缺失租户上下文或跨店写入：正常/注入/恢复",
+    "F13": {
+        "title": "F13 断点保存失败：正常/注入/恢复（单写恢复）",
         "tests": [
-            "tests/integration/test_m1_01_tenants_rls.py::test_fault_f17_normal_injection_recovery",
+            "tests/integration/test_m1_04_checkpoint_saver.py::test_fault_f13_checkpoint_write_failure_and_single_write_recovery",
         ],
         "min_tests": 1,
         "mode": "integration+fault",
         "env": {"CMH_TEST_STACK": "1"},
         "boundaries": [
-            "真实执行隔离 cmh_local PostgreSQL 临时库：正常基线、注入缺失上下文与跨店成员写入、恢复后双店读取复验",
-            "故障注入位于数据库事务租户上下文与成员写入路径；模型、缓存与检索层 F17 由后续任务扩展验证",
+            "真实执行隔离 cmh_local PostgreSQL 临时检查点库：基线固定图提交断点、撤销运行角色对 Saver 表的写权限注入保存失败、复验旧断点不变且未提交状态不可见、恢复授权并重启运行时后从上一提交点推进一次",
+            "F13 单写恢复覆盖 Saver 持久化层；T1/T2 业务事务恢复、草稿未激活与既有回执在 M1-06/M6-02 验收",
+        ],
+    },
+    "F17": {
+        "title": "F17 缺失租户上下文或跨店访问：正常/注入/恢复（事务 + Saver 线程）",
+        "tests": [
+            "tests/integration/test_m1_01_tenants_rls.py::test_fault_f17_normal_injection_recovery",
+            "tests/integration/test_m1_04_checkpoint_saver.py::test_cross_tenant_and_missing_context_denied_and_security_events_recorded",
+        ],
+        "min_tests": 2,
+        "mode": "integration+fault",
+        "env": {"CMH_TEST_STACK": "1"},
+        "boundaries": [
+            "真实执行隔离 cmh_local PostgreSQL 临时库与临时检查点库：正常基线、注入缺失上下文/跨店成员写入/跨店线程访问、恢复后双店读取复验并落库安全事件",
+            "F17 的事务、成员与 Saver 线程隔离已覆盖；模型、缓存与检索候选层 F17 由后续任务扩展验证",
         ],
     },
 }

@@ -206,20 +206,65 @@ TASK_SPECS: dict[str, dict] = {
             "F13 以撤销运行角色写权限模拟断点保存失败，验证旧断点保持、未提交状态不可见、恢复后从上一提交点单写推进；T1/T2 业务事务恢复与草稿激活在 M1-06/M6-02 验收；未修改 cm_dev 业务库",
         ],
     },
+    "M1-06": {
+        "title": "会话归属、消息、run 与短事务",
+        "tests": [
+            "tests/unit/test_health.py",
+            "tests/unit/test_doctor.py",
+            "tests/unit/test_verify_contract.py",
+            "tests/unit/test_db_config.py",
+            "tests/unit/test_readiness.py",
+            "tests/unit/test_tenant_context.py",
+            "tests/unit/test_passwords.py",
+            "tests/unit/test_tokens.py",
+            "tests/unit/test_rbac.py",
+            "tests/unit/test_authorization.py",
+            "tests/unit/test_csrf.py",
+            "tests/unit/test_checkpoint_config.py",
+            "tests/unit/test_turns.py",
+            "tests/integration/test_m0_02_database.py",
+            "tests/integration/test_m1_01_tenants_rls.py",
+            "tests/integration/test_m1_02_auth_rotation.py",
+            "tests/integration/test_m1_03_auth_http.py",
+            "tests/integration/test_m1_04_checkpoint_saver.py",
+            "tests/integration/test_m1_06_turns.py",
+        ],
+        "min_tests": 205,
+        "mode": "unit+integration",
+        "env": {"CMH_TEST_STACK": "1"},
+        "boundaries": [
+            "真实执行：pytest 单元测试 + 隔离 cmh_local PostgreSQL 临时业务库（Alembic head，agent 会话/消息/run/批次强制 RLS）与临时检查点库：会话归属与跨租户/同租户异用户不可见、服务端 thread_id；T1/T2 短事务、单活忙拒、client_message_id+摘要去重与完成重放；单连接池下模拟图等待期间业务连接 checkedout=0；固定图在 T1 后/T2 前崩溃恢复仅补一次 T2、旧执行者版本被围栏、无最终断点标记 RECONCILING 并阻断线程",
+            "F13 以撤销检查点写权限验证未提交结果不可见且线程停止推进；F08 验证业务池耗尽时有界超时、无无限排队并可恢复；低优先请求限流/暂停非关键后台任务在 M5-03 验收；HTTP/SSE/真实浏览器与草稿/回执分支分别在 M4-04/M6-02 验收",
+        ],
+    },
 }
 
 FAULT_SPECS: dict[str, dict] = {
-    "F13": {
-        "title": "F13 断点保存失败：正常/注入/恢复（单写恢复）",
+    "F08": {
+        "title": "F08 业务库连接池耗尽：有界等待/等待释放连接/恢复",
         "tests": [
-            "tests/integration/test_m1_04_checkpoint_saver.py::test_fault_f13_checkpoint_write_failure_and_single_write_recovery",
+            "tests/integration/test_m1_06_turns.py::test_fault_f08_business_pool_exhaustion_is_bounded_and_recovers",
         ],
         "min_tests": 1,
         "mode": "integration+fault",
         "env": {"CMH_TEST_STACK": "1"},
         "boundaries": [
-            "真实执行隔离 cmh_local PostgreSQL 临时检查点库：基线固定图提交断点、撤销运行角色对 Saver 表的写权限注入保存失败、复验旧断点不变且未提交状态不可见、恢复授权并重启运行时后从上一提交点推进一次",
-            "F13 单写恢复覆盖 Saver 持久化层；T1/T2 业务事务恢复、草稿未激活与既有回执在 M1-06/M6-02 验收",
+            "真实执行隔离 cmh_local PostgreSQL 临时业务库：单连接池基线、人为占用唯一连接注入耗尽、验证读/写请求在 pool_timeout 内有界失败且无半写入、释放后立即恢复并完成新回合",
+            "F08 本轮覆盖连接池等待有界与等待图执行释放连接；低优先请求限流、暂停非关键后台任务与多租户流量保护在 M5-03 验收",
+        ],
+    },
+    "F13": {
+        "title": "F13 断点保存失败：正常/注入/恢复（Saver 单写 + T1/T2 回合）",
+        "tests": [
+            "tests/integration/test_m1_04_checkpoint_saver.py::test_fault_f13_checkpoint_write_failure_and_single_write_recovery",
+            "tests/integration/test_m1_06_turns.py::test_fault_f13_checkpoint_write_failure_blocks_uncommitted_output_and_thread",
+        ],
+        "min_tests": 2,
+        "mode": "integration+fault",
+        "env": {"CMH_TEST_STACK": "1"},
+        "boundaries": [
+            "真实执行隔离 cmh_local PostgreSQL 临时检查点库与业务库：M1-04 验证 Saver 单写失败不推进并可从上一提交点单写恢复；M1-06 验证 T1 后最终断点保存失败不产生助手消息/批次、原线程被阻断，恢复存储后仍只标记 RECONCILING",
+            "F13 草稿未激活、既有回执可查与完整售后分支在 M6-02 补验；本轮未接真实 HTTP/SSE",
         ],
     },
     "F17": {

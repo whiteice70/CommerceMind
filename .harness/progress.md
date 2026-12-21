@@ -263,3 +263,59 @@
   - 未验证真实浏览器/SSE、真实订单归属、`platform_admin` 限时跨租户授权；用户提供的 DeepSeek API Key 未写入任何文件/日志/状态；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
 - **下一步**：`M1-06`（会话归属、消息、run 与短事务）前置 M1-04 已通过，按 Demo A 最短路径下一步做 M1-06。复验命令：
   `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-04`
+
+
+## 2026-12-21 19:37 (GMT+8) — M1-06 / 20261221-193259-m1-06
+
+- **任务与轮次**：`M1-06` 会话归属、消息、run 与短事务 / `20261221-193259-m1-06` / 2026-12-21 19:32:59 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-04`、`M1-01`、`M1-02`、`M1-03`、`M1-04` 均为 passed；开工时 `HEAD=51d443d` 工作树干净；`infra/`、`.env`、`.env.test`、`cm_dev` 容器/卷与数据库未改动。
+- **状态**：`passed`
+- **基线**：`51d443d`（`main`）。
+- **实际修改**：
+  - `backend/migrations/versions/0004_agent_turns.py`：新增 `agent` schema 与 4 张强制 RLS 表：
+    - `agent.conversations`：tenant/user 归属、服务端 `thread_id`（格式约束 `cmconv-<32hex>`）、`execution_version`、`active_run_id`、`lease_owner/lease_expires_at`（成对一致性约束）、`last_committed_checkpoint_id/last_committed_run_id`。
+    - `agent.runs`：`client_message_id` + `request_digest`、`expected_execution_version`/`execution_version`/`checkpoint_version`、`status`（running/completed/failed/reconciling）、`trace_id`、`last_committed_checkpoint_id`、`committed_checkpoint_id`、`response_message_id`、`completion_snapshot`、`error_code/error_reason`、`recovery_count`；唯一约束 `(conversation_id, client_message_id)`，完成态必须有快照/回复/断点引用，版本单调约束。
+    - `agent.messages`：每会话 `seq` 唯一、`(run_id, role)` 唯一（每个 run 至多一条用户输入与一条助手回复）、content 长度约束、payload JSONB。
+    - `agent.product_batches`：`batch_id` 主键、会话/run/消息/消息序号、`goal_id`、有序 `items` JSONB、`degraded`，`run_id` 唯一。
+    - 4 表均有 `ENABLE/FORCE ROW LEVEL SECURITY` 的租户隔离策略 `tenant_id = iam.current_tenant_id()`；`cm_app` 仅 `SELECT/INSERT/UPDATE`，无 DDL、无 DELETE、无 schema CREATE。
+  - `backend/app/services/turns.py`（及 `__init__.py` 导出）：
+    - `normalize_turn_request`/`compute_request_digest`：校验 `client_message_id`/文本/引用批次，SHA-256 摘要覆盖文本与 `reference_batch_id`。
+    - `parse_final_state`：T2 前校验图最终状态标记（`final_ready`、`run_id`、`execution_version`、回复文本、批次/目标 UUID、items JSON 可序列化、degraded 布尔），非法状态拒绝提交。
+    - `TurnService.create_conversation/get_conversation/list_conversations/list_messages/get_run`：所有读写均在短事务内设置租户上下文并校验活跃会员 + 归属；不存在/同租户异用户/跨租户统一 `CONVERSATION_NOT_FOUND`/`RUN_NOT_FOUND`；列表/消息只按 `seq` 返回已提交可见历史。
+    - T1 `claim_turn`：短事务设置事务级租户上下文 → 会员校验 → 锁定会话行 → **先查输入去重**（同 `client_message_id` 同摘要返回已有 run/快照；不同摘要 409 `CLIENT_MESSAGE_CONFLICT`）→ 单活检查（`active_run_id` 非空返回 409 `CONVERSATION_BUSY`）→ 递增执行版本、写 run（记录预期版本、执行版本、checkpoint_version、上一已提交断点）与用户消息（seq）→ 写租约（TTL 默认 45s）→ 提交释放连接。
+    - `advance_graph`：先在短事务中复核会员/归属/租约/执行版本，随后在**无业务数据库连接**状态下经 `AuthorizedGraph` 执行固定图并 `aget_state` 等待断点落盘确认；图异常包装 `TURN_EXECUTION_FAILED`，不写任何可见结果；图最终状态非法/缺断点 id 抛 `CHECKPOINT_STATE_INVALID`。
+    - T2 `complete_turn`：短事务内重新校验会员/归属/会话执行版本/租约/run 版本/摘要，写入唯一助手消息与可选唯一批次（唯一约束兜底），条件更新 run 为 completed（保存 `completion_snapshot` 与 `committed_checkpoint_id`），释放 active_run/租约并推进 `last_committed_checkpoint_id`；任一条件失配/版本不匹配回滚并抛 409 `TURN_VERSION_CONFLICT`。
+    - `execute_turn`：T1→图→T2 组合；重复输入直接返回既有运行状态/完成快照（202 语义由调用方映射）。
+    - `recover_turn`：租约必须已过期；外部回调/布尔确认旧执行者已停止（**不持有数据库事务**）；以新执行版本重新领取（更新会话与 run 的 execution_version、recovery_count，保留 `checkpoint_version`）；读取租户作用域断点，仅当存在匹配本 run/原 checkpoint_version 的最终状态时才补一次 T2；否则将 run 标记 `reconciling` 并保持会话 active_run 阻断同线程新执行；恢复后已完成态重复恢复返回既有快照；旧执行者用旧版本调用 T2 被围栏拒绝。
+    - 另实现 `renew_lease`（条件续租，需匹配 owner/版本/未过期）与稳定错误码/HTTP 状态映射（供后续 API 层使用）。
+  - `scripts/verify.py`：新增 `M1-06` 映射（19 个测试文件，`min_tests=205`）；新增 `F08` 映射；`F13` 扩展为 M1-04 Saver 单写 + M1-06 T1/T2 回合两项测试。
+  - `tests/unit/test_turns.py`（49 项）：请求校验与摘要稳定性/覆盖范围、客户端消息号独立于摘要、最终状态解析接受/拒绝分支（标记缺失/版本错/回复非法/批次项非 JSON/NaN/无批次 id 带 items/degraded 非布尔等）、稳定错误码。
+  - `tests/integration/test_m1_06_turns.py`（9 项，隔离 `cmh_local` 临时业务库 Alembic head + 临时检查点库）：
+    1. 会话归属、服务端 thread_id、同租户异用户/跨租户不可见、无会员拒绝、直接查询验证 RLS 隐藏。
+    2. T1/T2 正常回合：用户/助手消息 seq、批次/goal 快照落库、run 版本/断点引用/完成快照、会话释放、第二回合版本递增、断点状态可读、消息分页。
+    3. 单活、运行中重复输入去重、同号改内容/改引用批次冲突 409、忙时新消息 409、完成后重放不重跑、完成态同号改写仍冲突。
+    4. 并发同号请求仅产生一个 run/一份回复/一个批次，另一方得到运行中重复结果。
+    5. 业务连接池仅 1 个连接时，两个会话的固定图同时模拟等待：`engine.pool.checkedout()==0` 且期间查询/另一回合仍可执行，释放后都完成。
+    6. 固定图 T1 后最终断点已落盘、T2 前崩溃：租约未过期拒绝恢复、未确认旧执行者退出拒绝、租约过期且确认后恢复者以新执行版本补一次 T2；重复恢复幂等；旧执行者迟到 T2 被版本围栏拒绝；提交后同号重放返回快照不重跑、批次唯一；外部确认回调执行时业务连接池 checkedout=0。
+    7. T1 后无最终断点崩溃：恢复标记 RECONCILING、保留阻断、原线程新消息 409、重复恢复拒绝、只读历史仍可查。
+    8. F13：T1 后撤销检查点表写权限，图保存失败抛 `TURN_EXECUTION_FAILED`（根因 sqlstate 42501），无助手消息/批次、旧基线不变、新消息被忙拒；恢复授权并确认旧执行者后仍无有效最终断点，标记 RECONCILING 且不泄露未提交输出。
+    9. F08：单连接池占用唯一连接注入耗尽，读/写在 `pool_timeout=0.25s` 内有界超时（无无限排队、无半写入），释放后查询恢复且新回合完成。
+  - `.harness/state.json`、`.harness/progress.md`。
+- **环境/迁移影响**：未新增 Python/Node 依赖；未修改 `infra/`、`.env`、`.env.test`、`cm_dev` 容器/卷；迁移 `0004` 仅在隔离测试临时库执行；`cm_dev` 业务库仍未迁移 `0002`–`0004`（与既有边界一致），`cm_checkpoint` 保持 M1-04 迁移后的 schema；未输出任何密钥。
+- **验证**：
+  1. `D://conda3//envs//commercemind//python.exe scripts\doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-193259-m1-06/doctor.json`、`doctor.exit`。
+  2. `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-06 --run-id 20261221-193259-m1-06` → exit 0；**211/211 通过**（177 单元 + 34 集成；0 跳过；约 98.9s）。证据：`.harness/runs/20261221-193259-m1-06/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`。
+  3. `verify.py --fault F08 --run-id 20261221-193453-f08` → exit 0；1/1 通过。证据：`.harness/runs/20261221-193453-f08/`。
+  4. `verify.py --fault F13 --run-id 20261221-193509-f13-r2` → exit 0；2/2 通过（M1-04 Saver 单写 + M1-06 T1/T2 回合）。证据：`.harness/runs/20261221-193509-f13-r2/`。
+  5. 回归 `verify.py --fault F17 --run-id 20261221-193524-f17-r2` → exit 0；2/2 通过（事务/Saver 线程隔离未被新表与 RLS 破坏）。证据：`.harness/runs/20261221-193524-f17-r2/`。
+  6. 临时业务库/检查点库均 `finally` 删除；`cmh_local` 已停止、卷保留；`cm_dev` 18 个常驻容器保持运行未改动。
+- **证据**：`.harness/runs/20261221-193259-m1-06/`、`.harness/runs/20261221-193453-f08/`、`.harness/runs/20261221-193509-f13-r2/`、`.harness/runs/20261221-193524-f17-r2/`；`backend/migrations/versions/0004_agent_turns.py`、`backend/app/services/turns.py`、`tests/unit/test_turns.py`、`tests/integration/test_m1_06_turns.py`。
+- **遗留与风险 / 未执行项**：
+  - 本轮未实现 HTTP 路由/SSE 流式协议与前端聊天 UI；`TurnResult`/错误码供后续 API 层映射，SSE 与浏览器验收由 M4-04 完成。
+  - 固定图是测试夹具中的确定性规则图；真实单图规则导购与字段补丁由 M4-07 接入同一 `TurnService`/`AuthorizedGraph`。
+  - `renew_lease` 已实现但未单独用例覆盖；长任务续租与并发竞争在 M4-01/后续网关任务补验。撤权发生在图执行中的 T2 行为会因会员校验失败回滚，未单独用例；实时停流/撤权由 M4-04/M5-03 验收。
+  - F08 低优先请求限流与暂停非关键后台任务、多租户公平性在 M5-03 验收；F13 草稿未激活、既有回执可查与完整售后分支在 M6-02 补验。
+  - 无最终断点的恢复一律保守标记 RECONCILING 并阻断线程，不自动重跑图；人工/运维对账入口尚未实现（后续任务）。
+  - `cm_dev` 业务库未应用迁移 `0002`–`0004`；`INF-01` 原有待验证项保留（Langfuse 真实 Trace 写入、Span 业务落库）；用户 DeepSeek API Key 未落盘，`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
+- **下一步**：`M2-01`（商品库存、合成种子、有界 SQL）前置 M1-02 已通过，按 Demo A 最短路径下一步做 M2-01。复验命令：
+  `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-06`

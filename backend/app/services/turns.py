@@ -970,6 +970,14 @@ class TurnService:
             ),
             "final_ready": False,
         }
+        runtime_config = {
+            "configurable": {
+                "cm_tenant_id": str(context.tenant_id),
+                "cm_user_id": str(claim.user_id),
+                "cm_conversation_id": str(claim.conversation_id),
+                "cm_request_id": context.request_id or "",
+            }
+        }
         try:
             await self._wrapped_graph.ainvoke(
                 payload,
@@ -977,6 +985,7 @@ class TurnService:
                 thread_id=claim.thread_id,
                 request_id=context.request_id,
                 actor_user_id=context.user_id,
+                config=runtime_config,
             )
             snapshot = await self._wrapped_graph.aget_state(
                 tenant_id=context.tenant_id,

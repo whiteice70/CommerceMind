@@ -364,3 +364,41 @@
   - `INF-01` 原有待验证项保留（Langfuse 真实 Trace 写入、Span 业务落库）；用户 DeepSeek API Key 未落盘，`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
 - **下一步**：`M4-07`（单图规则导购与字段补丁）前置 M1-06、M2-01 已满足，按 Demo A 最短路径下一步做 M4-07。复验命令：
   `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M2-01`
+
+
+## 2026-12-21 20:04 (GMT+8) — M4-07 / 20261221-200049-m4-07
+
+- **任务与轮次**：`M4-07` 单图规则导购与字段补丁 / `20261221-200049-m4-07` / 2026-12-21 20:00:49 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-04`、`M1-01`、`M1-02`、`M1-03`、`M1-04`、`M1-06`、`M2-01` 均为 passed；开工时 `HEAD=f748121` 工作树干净；`infra/`、`.env`、`.env.test`、`cm_dev` 容器/卷与数据库未改动。
+- **状态**：`passed`
+- **基线**：`f748121`（`main`）。
+- **实际修改**：
+  - `backend/app/agent/state.py`：新增 `ShoppingContext` 与 Pydantic `ShoppingPatch` 模型（`set` 单值替换、`add`/`remove` 集合修改、`clear` 清除、`unlimited` 明确不限；`usage` 限定标签集合；预算封顶/不限互斥；拒绝冲突操作、未知字段与非法值）。`apply_shopping_patch` 强制比对 `expected_goal_id`/`expected_version`（陈旧目标抛 `StaleGoalPatchError`），未提及字段保持原值；明确切换品类时创建新 `goal_id`、version=1，清空旧硬条件/用途/偏好/待答字段，仅带入同一补丁显式字段；有效变化才递增 version；自动计算 `pending_fields`（缺品类或缺预算及预算不限）。提供序列化/反序列化。
+  - `backend/app/agent/rules.py`：确定性规则解析（无模型调用）：`interpret_message` 区分 `shopping`/`reference`/`policy`/`clarify`；识别预算（以内/元/改为/不超过/预算不限）、内存（至少 N GB）、硬盘（GB/TB 换算且不写入价格/内存；测试含 512GB 磁盘不污染预算）、用途（Python→programming 等）、品类（电脑/笔记本/鼠标等；首条编程需求默认 laptop；多品类冲突拒绝）；中文/数字序数（第一款/第二款/第2款…）。
+  - `backend/app/agent/graph.py`：`build_guide_graph` 单图 `START -> interpret -> (search|reference|finalize) -> finalize -> END`；通过 `RunnableConfig` 取得 TurnService 传入的服务端租户/用户/会话上下文（不进入持久化状态），经 `CatalogService` 与 `ProductBatchService` 开关独立短查询事务；搜索按品类/预算/内存/库存硬过滤取前 5，回复包含服务端渲染价格/规格；缺品类/预算返回问题并保存待答字段；硬盘无目录数据时明确无法确认且不展示可能不符商品；批次引用按已提交批次原始顺序解析，校验归属/会话/越界，下架/无库存明确提示，跨店/错会话批次统一不可用且不泄露商品；结果写 `shopping_context`、`planned_batch_id`、`batch_items`、`goal_id`、`reply_text` 与 `final_ready`，供既有 T1/T2 提交。
+  - `backend/app/commerce/batches.py`（及 `commerce/__init__.py` 导出）：`ProductBatchService.get_referenced_batch` 仅查询已提交 `agent.product_batches`，按租户/用户/会话归属校验；未提交计划批次、异店/异会话/缺失均抛 `BatchReferenceNotFoundError`。
+  - `backend/app/services/turns.py`：`advance_graph` 调用 `AuthorizedGraph.ainvoke` 时传入服务端 `cm_tenant_id`/`cm_user_id`/`cm_conversation_id`/`cm_request_id` 运行时配置（不改状态内容、仍不持有业务连接）。
+  - `backend/app/agent/__init__.py`：导出规则图、补丁模型/应用与解析函数。
+  - `scripts/verify.py`：新增 `M4-07` 映射（23 个测试文件，`min_tests=305`）。
+  - `tests/unit/test_guide_rules.py`（21 项）：A01/A02/A03 解析与补丁应用、裸 GB 与硬盘区分、TB 换算、A16 换品类清旧字段与旧补丁拒绝、显式携带字段、set/add/remove/clear/unlimited 语义、无变化不增版本、全部冲突/非法字段/边界拒绝、待答字段、策略/序数/澄清意图、序列化回环。
+  - `tests/integration/test_m4_07_guide_graph.py`（5 项，隔离 `cmh_local` 临时业务库+检查点库+真实 Saver+真实 `TurnService`）：
+    1. A01/A02/A03：`6000 以内，写 Python` 得 P01/P02；补内存 32GB 仅 P02；预算改 5000 保留用途与内存且合法零结果；512GB 硬盘不改预算/内存并明确无法确认（无批次）；预算不限清除上限且其它字段保留。
+    2. A04：原批次 [P01,P02] 后改价使实时排序变为 [P02,P01]，引用原批次“第二款”仍解析 P02（当前价 5000.00）；P02 零库存后明确提示无法展示、不回退 P01；缺批次号询问澄清；乙店引用甲店批次被拒且回复不含甲店 SKU/价格；直接服务调用对异店/错会话批次均 not found。
+    3. A16：电脑 6000 元/32GB 后“买鼠标”新建 goal 清空内存/用途/预算并保存待答预算/question；旧电脑补丁（旧 goal_id/version）被 `StaleGoalPatchError` 拒绝且新目标不受污染；“预算 200”得新目标 20000 分、无内存、零结果；退货政策查询不改动 goal/version/条件。
+    4. A05：模拟进程重启（旧运行时关闭→租约过期→新运行时/新图实例恢复最终断点）只补一次 T2、用户输入+一条助手回复、批次 [P01,P02]；随后正常追问“内存至少 32GB”无需 resume 端点，条件保留并仅返回 P02。
+    5. A18：最终断点落盘后强制退出，未提交 planned batch 不能经批次服务引用；两个并发状态查询均只读 running/无快照；两个并发恢复仅一个提交成功、另一被版本围栏或返回已完成快照；最终仅一份助手回复与唯一批次、恢复执行版本 2 且 recovery_count=1；提交后批次可引用；同号同摘要重放返回既有快照不再推理/不新增消息或批次，同号改内容 409。
+  - `.harness/state.json`、`.harness/progress.md`。
+- **环境/迁移影响**：未新增 Python/Node 依赖、无新迁移；`infra/`、`.env`、`.env.test`、`cm_dev` 容器/卷与数据库未改动；`cm_dev` 业务库仍未应用迁移 `0002`–`0005`；未输出/落盘任何真实密钥（测试仅使用本地合成数据与本地测试口令）。
+- **验证**：
+  1. `D://conda3//envs//commercemind//python.exe scripts\doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-200049-m4-07/doctor.json`、`doctor.exit`。
+  2. `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M4-07 --run-id 20261221-200049-m4-07` → exit 0；**315/315 通过**（271 单元 + 44 集成；0 跳过；约 133s）。证据：`.harness/runs/20261221-200049-m4-07/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`。
+  3. 临时业务库/检查点库均 `finally` 删除；`cmh_local` 已停止、卷保留；`cm_dev` 18 个常驻容器保持运行未改动。
+- **证据**：`.harness/runs/20261221-200049-m4-07/`；`backend/app/agent/state.py`、`rules.py`、`graph.py`、`backend/app/commerce/batches.py`、`backend/app/services/turns.py`、`tests/unit/test_guide_rules.py`、`tests/integration/test_m4_07_guide_graph.py`。
+- **遗留与风险 / 未执行项**：
+  - 本轮未实现 HTTP/SSE 接口与前端聊天/卡片；消费者 SSE、半包/断线重发、双标签页渲染由 M4-04 验收。
+  - 未接入真实 LLM/Embedding、ES/Milvus/Neo4j 检索、知识库政策问答、模型网关/费用账本（M4-01/M3/M5）；政策查询当前仅为保留导购条件的可信提示模板。
+  - 目录无硬盘规格字段，`storage_min_gb` 条件会明确不确认且不返回可能不符商品；真实规格检索/后续过滤由后续商品扩展与检索任务补验。
+  - 规则解析覆盖本任务验收句式（预算/内存/硬盘/用途/品类/序数/政策/澄清），更开放自然语言与歧义澄清在模型工具循环任务（M4-01/M4-02）扩展；`shopping_context` 的“回到之前电脑”历史重建尚未实现（后续需按授权历史重建并用该补丁模型校验）。
+  - `cm_dev` 业务库仍未应用迁移 `0002`–`0005`；`INF-01` 原有待验证项保留（Langfuse 真实 Trace 写入、Span 业务落库）；用户 DeepSeek API Key 未落盘，`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
+- **下一步**：`M4-04`（消费者 SSE、卡片、历史快照）前置 M4-07、M1-03 已满足，按 Demo A 最短路径下一步做 M4-04。复验命令：
+  `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M4-07`

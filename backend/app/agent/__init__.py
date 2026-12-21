@@ -1,4 +1,19 @@
 """LangGraph agent building blocks (checkpoint runtime, graph and tools)."""
+from .graph import GuideState, build_guide_graph
+from .rules import Interpretation, interpret_message, parse_ordinal
+from .state import (
+    ALLOWED_USAGE,
+    PatchConflictError,
+    PatchValidationError,
+    ShoppingContext,
+    ShoppingPatch,
+    StaleGoalPatchError,
+    apply_shopping_patch,
+    compute_pending_fields,
+    context_from_state,
+    parse_patch,
+    serialize_context,
+)
 from .checkpoint import (
     AuthorizedGraph,
     CheckpointAccessDeniedError,
@@ -32,6 +47,22 @@ __all__ = [
     "CheckpointAccessDeniedError",
     "CheckpointConfigurationError",
     "CheckpointError",
+    "GuideState",
+    "Interpretation",
+    "PatchConflictError",
+    "PatchValidationError",
+    "ShoppingContext",
+    "ShoppingPatch",
+    "StaleGoalPatchError",
+    "ALLOWED_USAGE",
+    "apply_shopping_patch",
+    "build_guide_graph",
+    "compute_pending_fields",
+    "context_from_state",
+    "interpret_message",
+    "parse_ordinal",
+    "parse_patch",
+    "serialize_context",
     "CheckpointMigrationError",
     "CheckpointMigrationResult",
     "CheckpointRuntime",

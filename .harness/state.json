@@ -701,14 +701,62 @@
       "next": "M4-07（单图规则导购与字段补丁）前置 M1-06、M2-01 已满足，按 Demo A 最短路径下一步 M4-07；完整 P0 仍需补 M2-02/M2-03/M2-04 等。"
     },
     "M4-07": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261221-200049-m4-07",
+      "base_revision": "f748121",
+      "changed_paths": [
+        "backend/app/agent/__init__.py",
+        "backend/app/agent/state.py",
+        "backend/app/agent/rules.py",
+        "backend/app/agent/graph.py",
+        "backend/app/commerce/__init__.py",
+        "backend/app/commerce/batches.py",
+        "backend/app/services/turns.py",
+        "scripts/verify.py",
+        "tests/unit/test_guide_rules.py",
+        "tests/integration/test_m4_07_guide_graph.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D://conda3//envs//commercemind//python.exe scripts//doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261221-200049-m4-07/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m4_07",
+          "command": "D://conda3//envs//commercemind//python.exe scripts//verify.py --task M4-07 --run-id 20261221-200049-m4-07",
+          "exit_code": 0,
+          "passed": 315,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261221-200049-m4-07/report.md",
+          "mode": "unit+integration"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261221-200049-m4-07/report.md",
+        ".harness/runs/20261221-200049-m4-07/report.json",
+        ".harness/runs/20261221-200049-m4-07/junit.xml",
+        ".harness/runs/20261221-200049-m4-07/pytest-output.txt",
+        ".harness/runs/20261221-200049-m4-07/commands.log",
+        ".harness/runs/20261221-200049-m4-07/doctor.json",
+        "backend/app/agent/state.py",
+        "backend/app/agent/rules.py",
+        "backend/app/agent/graph.py",
+        "backend/app/commerce/batches.py",
+        "backend/app/services/turns.py",
+        "tests/unit/test_guide_rules.py",
+        "tests/integration/test_m4_07_guide_graph.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M1-06, M2-01"
+      "next": "M4-04（消费者 SSE、卡片、历史快照）前置 M4-07、M1-03 已满足，按 Demo A 最短路径下一步做 M4-04；完整 P0 仍需补 M2-02/M3/M5/M6 等。"
     },
     "M4-04": {
       "status": "pending",

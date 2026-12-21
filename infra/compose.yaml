@@ -112,6 +112,9 @@ services:
       SPAN_WRITER_DB: ${SPAN_WRITER_DB:-commercemind}
       SPAN_WRITER_DB_USER: ${SPAN_WRITER_DB_USER:-cm_span_writer}
       SPAN_WRITER_DB_PASSWORD: ${SPAN_WRITER_DB_PASSWORD}
+      OUTBOX_DB: ${OUTBOX_DB:-commercemind}
+      OUTBOX_DB_USER: ${OUTBOX_DB_USER:-cm_outbox_publisher}
+      OUTBOX_DB_PASSWORD: ${OUTBOX_DB_PASSWORD}
     volumes:
       - ./init/postgres:/scripts:ro
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Manage the isolated cmh_local PostgreSQL test stack for M0-02+.
+"""Manage the isolated cmh_local test stack (PostgreSQL, optional Redis/Kafka).
 
 Uses the existing infra/compose.yaml with infra/.env.test plus a test-only
 port override (deploy/compose.test.yaml). It never touches the cm_dev stack
 and never removes Docker volumes.
 
-Commands: up | stop | status
+Commands: up | stop | status | stop-kafka | start-kafka
 """
 from __future__ import annotations
 
@@ -56,6 +56,8 @@ def _compose() -> list[str]:
         str(OVERRIDE),
         "--profile",
         "core",
+        "--profile",
+        "worker",
     ]
 
 
@@ -83,8 +85,11 @@ def _guard() -> None:
         raise SystemExit("ERROR: dev env unexpectedly shares the test project name")
 
 
-def _compose_ps_q(service: str) -> str:
-    completed = _run(_compose() + ["ps", "-q", service], timeout=60)
+def _compose_ps_q(service: str, *, include_stopped: bool = False) -> str:
+    args = ["ps", "-q", service]
+    if include_stopped:
+        args = ["ps", "-a", "-q", service]
+    completed = _run(_compose() + args, timeout=60)
     return completed.stdout.strip().splitlines()[0] if completed.stdout.strip() else ""
 
 
@@ -112,7 +117,7 @@ def _wait_healthy(service: str, timeout: int = 90) -> tuple[bool, str]:
     return False, status
 
 
-def _cmd_up(with_redis: bool = False) -> int:
+def _cmd_up(with_redis: bool = False, with_kafka: bool = False) -> int:
     _guard()
     config_check = _run(_compose() + ["config", "--quiet"], timeout=60)
     if config_check.returncode != 0:
@@ -123,17 +128,23 @@ def _cmd_up(with_redis: bool = False) -> int:
     services = ["postgres"]
     if with_redis:
         services.append("redis-cache")
-    started = _run(_compose() + ["up", "-d", *services], timeout=180)
+    if with_kafka:
+        services.append("kafka")
+    started = _run(_compose() + ["up", "-d", *services], timeout=300)
     if started.returncode != 0:
         print("ERROR: failed to start cmh_local services: " + ",".join(services), file=sys.stderr)
         print((started.stderr or started.stdout).strip()[-800:], file=sys.stderr)
         return 1
 
+    unhealthy = False
     for service in services:
-        healthy, status = _wait_healthy(service)
+        timeout = 180 if service == "kafka" else 90
+        healthy, status = _wait_healthy(service, timeout=timeout)
         if not healthy:
             print(f"ERROR: cmh_local {service} is {status}", file=sys.stderr)
-            return 1
+            unhealthy = True
+    if unhealthy:
+        return 1
 
     init = _run(_compose() + ["run", "--rm", "--no-deps", "-T", "postgres-init"], timeout=180)
     if init.returncode != 0:
@@ -141,27 +152,67 @@ def _cmd_up(with_redis: bool = False) -> int:
         print((init.stderr or init.stdout).strip()[-800:], file=sys.stderr)
         return 1
 
+    if with_kafka:
+        kafka_init = _run(
+            _compose() + ["run", "--rm", "--no-deps", "-T", "kafka-init"], timeout=180
+        )
+        if kafka_init.returncode != 0:
+            print("ERROR: cmh_local kafka-init failed", file=sys.stderr)
+            print((kafka_init.stderr or kafka_init.stdout).strip()[-800:], file=sys.stderr)
+            return 1
+
     print(
         f"teststack up: project={PROJECT} services={','.join(services)} "
         f"host=127.0.0.1 pg_port={TEST_PORT} status=healthy init=ok"
         + (" redis_port=16379" if with_redis else "")
+        + (" kafka_port=19092" if with_kafka else "")
     )
     return 0
 
 
-def _cmd_stop(with_redis: bool = False) -> int:
+def _cmd_stop(with_redis: bool = False, with_kafka: bool = False) -> int:
     _guard()
     services = ["postgres"]
-    # Stop redis-cache whenever a cmh_local container exists, even if the
+    # Stop helper services whenever a cmh_local container exists, even if the
     # caller omitted the flag, so no test service lingers.
-    if with_redis or _compose_ps_q("redis-cache"):
+    if with_redis or _compose_ps_q("redis-cache", include_stopped=True):
         services.append("redis-cache")
-    completed = _run(_compose() + ["stop", *services], timeout=90)
+    if with_kafka or _compose_ps_q("kafka", include_stopped=True):
+        services.append("kafka")
+    completed = _run(_compose() + ["stop", *services], timeout=120)
     if completed.returncode != 0:
         print("ERROR: failed to stop cmh_local services: " + ",".join(services), file=sys.stderr)
         print((completed.stderr or completed.stdout).strip()[-500:], file=sys.stderr)
         return 1
     print(f"teststack stop: project={PROJECT} services={','.join(services)} (volumes preserved)")
+    return 0
+
+
+def _cmd_stop_kafka() -> int:
+    """Stop only the isolated Kafka broker (keeps its data volume)."""
+    _guard()
+    completed = _run(_compose() + ["stop", "kafka"], timeout=90)
+    if completed.returncode != 0:
+        print("ERROR: failed to stop cmh_local kafka", file=sys.stderr)
+        print((completed.stderr or completed.stdout).strip()[-500:], file=sys.stderr)
+        return 1
+    print(f"teststack stop-kafka: project={PROJECT} service=kafka (volume preserved)")
+    return 0
+
+
+def _cmd_start_kafka() -> int:
+    """Start the isolated Kafka broker again and wait until it is healthy."""
+    _guard()
+    completed = _run(_compose() + ["start", "kafka"], timeout=120)
+    if completed.returncode != 0:
+        print("ERROR: failed to start cmh_local kafka", file=sys.stderr)
+        print((completed.stderr or completed.stdout).strip()[-500:], file=sys.stderr)
+        return 1
+    healthy, status = _wait_healthy("kafka", timeout=180)
+    if not healthy:
+        print(f"ERROR: cmh_local kafka is {status}", file=sys.stderr)
+        return 1
+    print(f"teststack start-kafka: project={PROJECT} service=kafka status=healthy")
     return 0
 
 
@@ -179,17 +230,29 @@ def _cmd_status() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["up", "stop", "status"])
+    parser.add_argument(
+        "action",
+        choices=["up", "stop", "status", "stop-kafka", "start-kafka"],
+    )
     parser.add_argument(
         "--with-redis",
         action="store_true",
         help="also start/stop the isolated redis-cache service (host port 16379)",
     )
+    parser.add_argument(
+        "--with-kafka",
+        action="store_true",
+        help="also start/stop the isolated Kafka broker (host port 19092)",
+    )
     args = parser.parse_args(argv)
     if args.action == "up":
-        return _cmd_up(with_redis=args.with_redis)
+        return _cmd_up(with_redis=args.with_redis, with_kafka=args.with_kafka)
     if args.action == "stop":
-        return _cmd_stop(with_redis=args.with_redis)
+        return _cmd_stop(with_redis=args.with_redis, with_kafka=args.with_kafka)
+    if args.action == "stop-kafka":
+        return _cmd_stop_kafka()
+    if args.action == "start-kafka":
+        return _cmd_start_kafka()
     return _cmd_status()
 
 

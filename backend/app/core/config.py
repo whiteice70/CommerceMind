@@ -95,6 +95,30 @@ class Settings(BaseSettings):
     cache_fallback_max_concurrency: int = Field(default=8, ge=1, le=64)
     cache_fallback_queue_timeout_sec: float = Field(default=1.0, gt=0, le=10)
 
+    # Dedicated Outbox publisher system role. It reads committed outbox rows
+    # across tenants and updates delivery bookkeeping only; never cm_app or DDL.
+    outbox_db_host: str = "postgres"
+    outbox_db_port: int = Field(default=5432, ge=1, le=65535)
+    outbox_db: str = "commercemind"
+    outbox_db_user: str = "cm_outbox_publisher"
+    outbox_db_password: SecretStr = SecretStr("")
+    outbox_pool_max_size: int = Field(default=2, ge=1, le=8)
+    outbox_connect_timeout_sec: int = Field(default=5, ge=1, le=60)
+    outbox_batch_size: int = Field(default=50, ge=1, le=500)
+    outbox_lease_seconds: float = Field(default=30.0, gt=0, le=600)
+    outbox_poll_interval_sec: float = Field(default=1.0, gt=0, le=60)
+    outbox_retry_interval_sec: float = Field(default=2.0, gt=0, le=60)
+
+    # Kafka event bus (business topics are bootstrapped by infra kafka-init).
+    kafka_bootstrap_servers: str = "kafka:9092"
+    kafka_client_id: str = "commercemind-api"
+    kafka_request_timeout_ms: int = Field(default=5000, ge=100, le=120_000)
+    kafka_metadata_max_age_ms: int = Field(default=30_000, ge=1_000, le=600_000)
+    kafka_send_timeout_sec: float = Field(default=5.0, gt=0, le=60)
+    kafka_consumer_poll_timeout_ms: int = Field(default=500, ge=0, le=60_000)
+    kafka_consumer_max_messages: int = Field(default=100, ge=1, le=1_000)
+    kafka_consumer_auto_offset_reset: str = "earliest"
+
     # OpenTelemetry SDK -> Collector -> Span Writer. Disabled by default so
     # unit tests never attempt network export.
     telemetry_enabled: bool = False
@@ -157,6 +181,16 @@ class Settings(BaseSettings):
             )
         if self.span_writer_db_user == self.pg_user:
             raise ValueError("SPAN_WRITER_DB_USER must differ from PG_USER")
+        if self.outbox_db_user in {self.pg_user, self.pg_migrator_user}:
+            raise ValueError(
+                "OUTBOX_DB_USER must differ from PG_USER and PG_MIGRATOR_USER"
+            )
+        if not self.kafka_bootstrap_list():
+            raise ValueError("KAFKA_BOOTSTRAP_SERVERS must contain at least one broker")
+        if self.kafka_consumer_auto_offset_reset not in {"earliest", "latest"}:
+            raise ValueError(
+                "KAFKA_CONSUMER_AUTO_OFFSET_RESET must be earliest or latest"
+            )
         if self.cache_circuit_half_open_max_calls > self.cache_pool_max_connections:
             raise ValueError(
                 "CACHE_CIRCUIT_HALF_OPEN_MAX_CALLS must not exceed CACHE_POOL_MAX_CONNECTIONS"
@@ -233,6 +267,30 @@ class Settings(BaseSettings):
             user=self.span_writer_db_user,
             password=password,
         )
+
+    def outbox_sqlalchemy_url(self) -> URL:
+        """Async SQLAlchemy URL for the dedicated Outbox publisher role.
+
+        Never log or serialize the returned URL: it contains the password.
+        """
+        password = self.outbox_db_password.get_secret_value()
+        if not password:
+            raise ValueError("OUTBOX_DB_PASSWORD is not configured")
+        return URL.create(
+            "postgresql+asyncpg",
+            username=self.outbox_db_user,
+            password=password,
+            host=self.outbox_db_host,
+            port=self.outbox_db_port,
+            database=self.outbox_db,
+        )
+
+    def kafka_bootstrap_list(self) -> list[str]:
+        return [
+            part.strip()
+            for part in self.kafka_bootstrap_servers.split(",")
+            if part.strip()
+        ]
 
     def allowed_origins(self) -> frozenset[str]:
         """Trusted browser origins for cookie-authenticated auth endpoints."""

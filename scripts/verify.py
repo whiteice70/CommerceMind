@@ -369,6 +369,48 @@ TASK_SPECS: dict[str, dict] = {
             "未实现 HTTP/商家端管理接口、全文/向量检索、Redis 缓存与 Outbox（M2-02/M2-04/M3/M5）；require_purchasable_product 是购买可售校验，不扣减库存；购物车/订单与真实库存占用由 M6-01 验收",
         ],
     },
+    "M2-02": {
+        "title": "Outbox 与 Kafka 消费",
+        "tests": [
+            "tests/unit/test_health.py",
+            "tests/unit/test_doctor.py",
+            "tests/unit/test_verify_contract.py",
+            "tests/unit/test_db_config.py",
+            "tests/unit/test_readiness.py",
+            "tests/unit/test_tenant_context.py",
+            "tests/unit/test_passwords.py",
+            "tests/unit/test_tokens.py",
+            "tests/unit/test_rbac.py",
+            "tests/unit/test_authorization.py",
+            "tests/unit/test_csrf.py",
+            "tests/unit/test_checkpoint_config.py",
+            "tests/unit/test_turns.py",
+            "tests/unit/test_catalog.py",
+            "tests/unit/test_guide_rules.py",
+            "tests/unit/test_chat_stream.py",
+            "tests/unit/test_error_responses.py",
+            "tests/unit/test_observability.py",
+            "tests/unit/test_ci_contract.py",
+            "tests/unit/test_cache.py",
+            "tests/unit/test_outbox.py",
+            "tests/integration/test_m0_02_database.py",
+            "tests/integration/test_m1_01_tenants_rls.py",
+            "tests/integration/test_m1_02_auth_rotation.py",
+            "tests/integration/test_m1_03_auth_http.py",
+            "tests/integration/test_m1_04_checkpoint_saver.py",
+            "tests/integration/test_m1_06_turns.py",
+            "tests/integration/test_m2_01_catalog.py",
+            "tests/integration/test_m2_02_outbox_kafka.py",
+        ],
+        "min_tests": 360,
+        "timeout_seconds": 600,
+        "mode": "unit+integration",
+        "env": {"CMH_TEST_STACK": "1", "CMH_TEST_KAFKA": "1"},
+        "boundaries": [
+            "真实执行：pytest 单元/集成 + 隔离 cmh_local PostgreSQL 临时库（Alembic 0007）与真实 Kafka（127.0.0.1:19092，worker profile，kafka-init 幂等建主题）：Catalog 商品/库存导入与 product.updated/inventory.changed Outbox 事件同一事务提交；重复导入零事件；撤销 Outbox INSERT 时商品更新回滚且恢复授权后重试原子成功；Outbox 租户 RLS 与发布者角色最小权限（跨租户 SELECT、仅投递字段列 UPDATE、无 INSERT/DELETE/改内容、非超级用户非 BYPASSRLS）；lease 未过期跳过、过期回收后发布；cm_outbox_publisher 经真实 Kafka 发布并标记已发（attempts/ack）且重复执行幂等；启用 Kafka 真实消费者禁自动提交、仅在 handler 成功后提交位点，重启同组不重复/不缺口，handler 异常/坏消息/提交异常即停且恢复后从失败位点续读；F10 停止真实 Kafka 后业务继续写 Outbox，发布失败有界超时且保留全部行、仅头行记录失败尝试，重启后最旧未发布年龄下降至无积压并完整有序消费",
+            "未实现 Inbox/jobs/Celery 重试与补偿（M2-03）、商品/知识业务缓存失效与索引消费者（M2-04/M3/M4-05）；Outbox 为单机 at-least-once 语义，Kafka ack 后标记前崩溃的重复由 M2-03 按 event_id 去重；未验证多发布器高并发竞争、大量积压/长时压测或 Kafka 集群高可用与认证；未改动共享 cm_dev",
+        ],
+    },
     "M4-07": {
         "title": "单图规则导购与字段补丁",
         "tests": [
@@ -478,6 +520,19 @@ FAULT_SPECS: dict[str, dict] = {
         "boundaries": [
             "真实执行隔离 cmh_local Redis 缓存（127.0.0.1:16379）与本地 TCP 代理：正常填缓存/命中基线、代理切断后 50 并发同键仅一次回源且权限逐请求核主库、连接池预算内连接尝试并有界失败、熔断打开后无新缓存连接且不同键回源并发受限、撤权请求被拒、恢复窗口后半开探测成功重回缓存并命中",
             "F07 本轮验证 M0-05 通用缓存层；商品/候选/FAQ 业务缓存接入与版本失效在 M2-04/M3-06/M4-05 复验；未验证 Redis 集群、多进程并发或长时间稳定性",
+        ],
+    },
+    "F10": {
+        "title": "F10 Kafka 暂停：Outbox 保留已提交事件并在恢复后追赶",
+        "tests": [
+            "tests/integration/test_m2_02_outbox_kafka.py::test_fault_f10_kafka_paused_outbox_retained_and_catches_up",
+        ],
+        "min_tests": 1,
+        "mode": "integration+fault",
+        "env": {"CMH_TEST_STACK": "1", "CMH_TEST_KAFKA": "1"},
+        "boundaries": [
+            "真实执行隔离 cmh_local PostgreSQL 临时库（0007）与真实 Kafka 代理（127.0.0.1:19092）：正常基线发布 2 条已提交事件；停止 Kafka 后继续提交两次商品/库存更新写入 4 条待发 Outbox；发布器有界超时失败且全部待发行保留、仅失败头行记录尝试次数/错误类型并释放租约；重启 Kafka 后发布器成功补发 4 条，待发数为 0、最旧未发布年龄从大于 0 降至无积压；新消费者按实体版本有序收到全部 6 条事件且无缺口",
+            "F10 本轮覆盖 Outbox 发布与消费侧端到端追赶；业务消费者 Inbox/jobs、死信重放与缓存失效在 M2-03/M2-04 验收；未验证长时间 Kafka 停机积压、多发布器并发、集群高可用或生产认证",
         ],
     },
     "F08": {
@@ -1174,6 +1229,7 @@ def main(argv: list[str] | None = None) -> int:
             spec["tests"],
             run_dir=run_dir,
             min_tests=spec["min_tests"],
+            timeout_seconds=int(spec.get("timeout_seconds", 300)),
             extra_env=spec.get("env"),
         )
         report = _write_evidence(target_id, spec, run_id, run_dir, result)

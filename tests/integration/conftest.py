@@ -51,7 +51,11 @@ def isolated_test_env() -> dict[str, str]:
     assert env.get("PG_HOST") == "postgres"
     for key in ("PG_ADMIN_PASSWORD", "PG_MIGRATOR_PASSWORD", "PG_APP_PASSWORD"):
         assert env.get(key), f"{key} missing in infra/.env.test"
-    flags = ["--with-redis"] if os.environ.get("CMH_TEST_REDIS") == "1" else []
+    flags: list[str] = []
+    if os.environ.get("CMH_TEST_REDIS") == "1":
+        flags.append("--with-redis")
+    if os.environ.get("CMH_TEST_KAFKA") == "1":
+        flags.append("--with-kafka")
     run_teststack("up", extra_args=flags)
     try:
         yield env

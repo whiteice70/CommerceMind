@@ -544,3 +544,46 @@
 - **下一步**：`M2-02`（Outbox 与 Kafka 消费，F10；前置 M2-01 已满足），随后 `M2-03`（Inbox/jobs/Celery/补偿，F11/F12）与 `M2-04`（商品版本与静态缓存，依赖 M2-03、M0-05，F10/F12）；`M3-01`、`M4-01` 可并行。复验命令：
   `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M0-05`
   `D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F07`
+
+
+## 2026-12-21 22:26 (GMT+8) — M2-02 / 20261221-221721-m2-02
+
+- **任务与轮次**：`M2-02` Outbox 与 Kafka 消费 / `20261221-221721-m2-02` / 2026-12-21 22:17:21 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-03`、`M0-04`、`M0-05`、`M1-01`、`M1-02`、`M1-03`、`M1-04`、`M1-06`、`M2-01`、`M4-07`、`M4-04` 均为 passed；开工时 `HEAD=5368280` 工作树干净（上轮提交本地未推，proxy 502）；未重置/重启 `cm_dev` 容器/卷/数据库，未改动 `cm_mvp`。
+- **状态**：`passed`
+- **基线**：`5368280`（`main`）。
+- **实际修改**：
+  - **Outbox 事件与发布器**：新增 `backend/app/infrastructure/outbox.py`（经 `infrastructure/__init__.py` 导出）：
+    - 事件契约：`OutboxEvent`/`build_outbox_event` 校验支持的 event_type、UUID 租户/事件 ID、实体 ID、正整数 source_version、时区 aware 发生时间与 ≤16KB JSON 对象 payload；固定事件→主题映射（product.updated/unpublished/deleted→product.events，inventory.changed→inventory.events，knowledge.published/withdrawn/deleted→knowledge.events，order.created/cancelled→order.events，agent.completed→agent.completed），实体类型由事件类型派生；分区键 `<tenant_id>:<entity_type>:<entity_id>`；严格 schema v1 envelope 构造/编码/解析（拒绝字段增删、schema 版本、实体类型不匹配、非 UTC 时间、坏 JSON/UTF-8）。
+    - `OutboxWriter.enqueue(session, event)`：只在调用方已有事务内 INSERT `events.outbox`，不自行提交；`OutboxPublisher`：lease claim（`FOR UPDATE SKIP LOCKED`、`claimed_by/lease_until`）→ 逐行 Kafka `send_and_wait` → 仅 ack 后 `_mark_published`；失败仅对头行记录 `publish_attempts+1/last_error(类型名)`、释放剩余行租约并保留全部未发行；租约未过期的行跳过，过期后可回收；`pending_stats()` 返回未发数与最旧未发事件年龄。
+  - **Catalog 同事务事件**：`backend/app/commerce/catalog.py` 在商品/库存导入事务内按实际变化写入事件：新增写 product.updated + inventory.changed（v1，changed_fields=["created"]）；仅商品字段/状态变化写 product.updated；仅库存变化写 inventory.changed；两者同变写两条同版本事件；相同重导入零事件；payload 仅含引用/版本/变化字段，不含完整敏感内容；Outbox 写入失败使商品/库存更新随事务回滚。
+  - **数据库迁移**：新增 `backend/migrations/versions/0007_events_outbox.py`（down_revision `0006_observe_spans`）：要求 `cm_outbox_publisher` 角色存在；创建 `events.outbox`（identity 主键、event_id 唯一、租户 FK、topic/event_type/entity_type 约束、payload jsonb 对象、occurred_at/created_at/available_at、lease/attempts/last_error/published_at、claim 对约束）与 pending/tenant 索引；强制 RLS（`cm_app` 租户隔离策略、`cm_outbox_publisher` 发布策略）；`cm_app` 仅 SELECT/INSERT + 序列 USAGE/SELECT（无 UPDATE/DELETE/DDL）；`cm_outbox_publisher` 仅 SELECT 全列 + 列级 UPDATE（claimed_by/lease_until/publish_attempts/last_attempt_at/last_error/published_at），无 INSERT/DELETE/改事件内容权限。
+  - **Kafka 适配与消费者**：新增 `backend/app/infrastructure/kafka.py`：`KafkaProducerAdapter`（`acks=all`、可配置请求超时/元数据年龄、发送有界 `wait_for`、显式 start/stop）；`KafkaEventConsumer`（`enable_auto_commit=False`、手动逐条 `commit(offset+1)`；仅 handler 返回后提交；handler/解析/提交异常即 halt 且不提交失败记录，重启同组从最后提交位点续读；暴露 fetched/handled/committed/failed/last_error_type/halted；`DEFAULT_GROUP_BY_TOPIC` 按业务域默认组）。
+  - **配置/CLI**：`backend/app/core/config.py` 新增 `OUTBOX_DB_*`（`SecretStr`、角色与 `PG_USER/PG_MIGRATOR_USER` 冲突校验、`outbox_sqlalchemy_url()`）与 Kafka 配置（bootstrap 列表非空、offset reset earliest/latest 校验、请求/元数据/发送超时、消费批量设置）；`backend/pyproject.toml`/`backend/requirements.lock` 锁定 `aiokafka==0.15.0`；新增 `scripts/outbox_publisher.py`（独立发布器 CLI：`--env-file`/`--once`/`--max-batches`/`--owner-id`，输出脱敏统计，不打印 DSN/payload/密钥，失败时 `--once` 返回非零）。
+  - **Infra 角色与测试栈**：
+    - `infra/init/postgres/init-postgres.sh`：幂等创建/验证 `cm_outbox_publisher` 登录角色（无超级/建库/建角色/BYPASSRLS，`statement_timeout=5s`），授予业务库 CONNECT/TEMPORARY；不改既有角色/密码。
+    - `infra/compose.yaml`：`postgres-init` 注入 `OUTBOX_DB`/`OUTBOX_DB_USER`/`OUTBOX_DB_PASSWORD`；`infra/.env.example`、`infra/scripts/gen-env.py`、`infra/scripts/verify.sh` 同步新变量与秘密计数；本地 `infra/.env` 与 `.env.test` 仅追加独立随机 64-hex `OUTBOX_DB_PASSWORD`（未输出，原 20 项基线摘要不变，dev/test 24 项秘密均不同）。
+    - `deploy/compose.test.yaml`：为 `cmh_local` Kafka 增加 127.0.0.1:19092 发布与双监听（内部 `kafka:9092`、外部 `127.0.0.1:19092`）；`scripts/teststack.py` 增加 `--with-kafka`（启动 kafka 容器 + 幂等 `kafka-init`）、`stop-kafka`/`start-kafka` 动作，保留既有 `--with-redis`；`tests/integration/conftest.py` 按 `CMH_TEST_KAFKA=1` 传参。
+  - **测试与验收映射**：
+    - 单元 `tests/unit/test_outbox.py`（23 项）：事件类型路由/分区键/envelope 往返与时区规范；非法事件/篡改/坏消息拒绝；OutboxWriter 仅调用方事务 INSERT；Producer 生命周期/启动校验/超时；Consumer 成功逐条提交、handler 失败/坏消息/提交失败即停且不提交、无密钥泄露；设置与角色冲突/URL/发布器参数校验。
+    - 集成 `tests/integration/test_m2_02_outbox_kafka.py`（6 项，隔离 PostgreSQL 临时库 + 真实 Kafka 127.0.0.1:19092）：Catalog 同事务事件与增量分类/重复导入零事件/撤销 Outbox INSERT 回滚并恢复重试；Outbox RLS、cm_app 只追加、发布者跨租户只读+列级投递更新、拒绝 INSERT/DELETE/改内容/非超级非 BYPASSRLS；真实发布→消费跨重启不重复不缺口、幂等空跑；lease 未过期跳过与过期回收；真实 handler 异常停流后同组恢复从失败位点续读；F10 停止真实 Kafka（`teststack.py stop-kafka`）后继续提交商品更新、发布失败有界超时且保留全部未发行与尝试记录、重启后最旧未发布年龄下降至无积压并有序消费全部事件。
+    - `scripts/verify.py`：新增 M2-02 映射（21 个单元文件 + 8 个集成文件，`min_tests=360`，`CMH_TEST_STACK=1`、`CMH_TEST_KAFKA=1`，任务级 `timeout_seconds=600`）与 F10 故障映射；`run_pytest` 支持 spec 级 `timeout_seconds`（默认仍 300）。
+- **环境/迁移影响**：
+  - conda `commercemind` 安装 `aiokafka==0.15.0`（无额外依赖）；`pip check` 通过。
+  - `cmh_local` 集群的 `postgres-init` 已幂等创建 `cm_outbox_publisher`（登录验证通过）并发布 Kafka 双监听端口；测试栈（postgres/kafka/redis-cache）在验收后均已停止，卷保留；无临时容器/临时业务库残留（临时库均由测试夹具删除）。
+  - `infra/.env`/`.env.test` 仅追加 `OUTBOX_DB*` 三项；`gen-env.py --check --test-only` 通过（105 keys、24 non-empty secrets）；原 20 项秘密基线摘要不变；未输出/写入任何密钥。
+  - **未改动共享 `cm_dev`**：18 个常驻容器保持运行；`cm_dev` postgres 未重跑新版 init（未创建 `cm_outbox_publisher` 角色）、业务库未应用迁移 `0007`；`cm_dev` compose config 校验通过；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持。
+- **验证**：
+  1. `D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-221721-m2-02/doctor.json`、`doctor.exit`。
+  2. `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M2-02 --run-id 20261221-221721-m2-02` → exit 0；**366/366 通过**（321 单元 + 45 集成；0 失败/0 跳过；耗时 382.5s）。首轮 `--run-id 20261221-220521-m2-02` 在默认 300s 超时被杀（362/366，无失败断言），为 M2-02 显式设 600s 后完整重跑通过。证据：`.harness/runs/20261221-221721-m2-02/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`。
+  3. `D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F10 --run-id 20261221-222405-f10` → exit 0；**1/1 通过**（52.766s）。证据：`.harness/runs/20261221-222405-f10/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`。
+  4. 定向验证：`pytest tests/unit/test_outbox.py -q` → 23/23；`CMH_TEST_STACK=1 CMH_TEST_KAFKA=1 pytest tests/integration/test_m2_02_outbox_kafka.py -q` → 6/6；`python scripts/outbox_publisher.py --help` 正常；`bash -n infra/scripts/verify.sh`、`gen-env.py --check --test-only`、`docker compose config --quiet`（cm_dev）均通过；`pip check` 无冲突。
+- **证据**：`.harness/runs/20261221-221721-m2-02/`、`.harness/runs/20261221-222405-f10/`；`backend/app/infrastructure/outbox.py`、`backend/app/infrastructure/kafka.py`、`backend/migrations/versions/0007_events_outbox.py`、`backend/app/commerce/catalog.py`、`scripts/outbox_publisher.py`、`tests/unit/test_outbox.py`、`tests/integration/test_m2_02_outbox_kafka.py`；`infra/init/postgres/init-postgres.sh`、`deploy/compose.test.yaml`、`scripts/teststack.py`。
+- **遗留与风险 / 未执行项**：
+  - Inbox、jobs、Celery Worker/Beat、任务幂等/租约/补偿与死信重放仍属 `M2-03`（A23、F11、F12）；当前消费者仅提供手动提交适配器，handler 异常后需重启消费者（无自动 backoff/DLQ），业务 Inbox/去重在 M2-03 落地。
+  - Outbox 为 at-least-once：若 Kafka ack 后、`published_at` 更新前进程崩溃会重复投递，需 M2-03 消费者按 `event_id` 去重；本轮已验证 lease 过期回收与失败保留，但未做多发布器高并发竞争、大量积压、长时间停机/长稳压测。
+  - 业务消费者、缓存失效与版本就绪（product/inventory/knowledge 下游索引、cache invalidation）在 `M2-04/M3/M4-05`；`scripts/outbox_publisher.py` 尚未作为 Compose 长驻服务部署。
+  - Kafka 仅验证单节点 KRaft 隔离 broker（RF1、PLAINTEXT、无认证）；未验证集群高可用/安全认证/外部网络；`cm_dev` 未应用 0007 与角色（需维护窗口），`INF-01` 既有待验证项保留。
+- **下一步**：`M2-03`（Inbox、jobs、Celery 与补偿；A23、F11/F12）前置 M2-02 已满足；随后 `M2-04`（依赖 M2-03、M0-05；F10/F12）；`M3-01`、`M4-01` 可并行。复验命令：
+  `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M2-02`
+  `D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F10`

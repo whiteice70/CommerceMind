@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.commerce.money import MoneyFormatError, normalize_currency
 from app.iam.tenant import TenantContext, apply_tenant_context
+from app.infrastructure.outbox import OutboxWriter, build_outbox_event
 
 MAX_IMPORT_ROWS = 500
 MAX_SEARCH_LIMIT = 50
@@ -248,6 +249,33 @@ def _decode_json(value: Any) -> Any:
     return value
 
 
+def _product_event_payload(
+    row: ProductInput, version: int, changed_fields: Sequence[str]
+) -> dict[str, Any]:
+    return {
+        "sku_id": row.sku_id,
+        "version": version,
+        "category": row.category,
+        "price_minor": row.price_minor,
+        "currency": row.currency,
+        "memory_gb": row.memory_gb,
+        "status": row.status,
+        "changed_fields": list(changed_fields),
+    }
+
+
+def _inventory_event_payload(
+    row: ProductInput, version: int, changed_fields: Sequence[str]
+) -> dict[str, Any]:
+    return {
+        "sku_id": row.sku_id,
+        "version": version,
+        "stock_qty": row.stock_qty,
+        "in_stock": row.status == "active" and row.stock_qty > 0,
+        "changed_fields": list(changed_fields),
+    }
+
+
 class CatalogService:
     """Product/inventory import and tenant-scoped bounded reads."""
 
@@ -305,6 +333,45 @@ class CatalogService:
                 "operator or tenant_admin role is required for product import"
             )
         return str(role)
+
+    @staticmethod
+    async def _enqueue_product_events(
+        session: AsyncSession,
+        tenant_id: UUID,
+        row: ProductInput,
+        *,
+        version: int,
+        product_changed_fields: Sequence[str] | None,
+        stock_changed: bool,
+        stock_changed_fields: Sequence[str] = ("stock_qty",),
+    ) -> None:
+        """Write outbox events in the caller's existing product transaction."""
+        if product_changed_fields:
+            await OutboxWriter.enqueue(
+                session,
+                build_outbox_event(
+                    event_type="product.updated",
+                    tenant_id=tenant_id,
+                    entity_id=row.sku_id,
+                    source_version=version,
+                    payload=_product_event_payload(
+                        row, version, product_changed_fields
+                    ),
+                ),
+            )
+        if stock_changed:
+            await OutboxWriter.enqueue(
+                session,
+                build_outbox_event(
+                    event_type="inventory.changed",
+                    tenant_id=tenant_id,
+                    entity_id=row.sku_id,
+                    source_version=version,
+                    payload=_inventory_event_payload(
+                        row, version, stock_changed_fields
+                    ),
+                ),
+            )
 
     async def import_products(
         self,
@@ -390,6 +457,15 @@ class CatalogService:
                                 "stock_qty": row.stock_qty,
                             },
                         )
+                        await self._enqueue_product_events(
+                            session,
+                            tenant_id,
+                            row,
+                            version=1,
+                            product_changed_fields=("created",),
+                            stock_changed=True,
+                            stock_changed_fields=("created",),
+                        )
                         inserted += 1
                         continue
                     existing = (
@@ -416,20 +492,26 @@ class CatalogService:
                 ).mappings().first()
                 existing_stock = int(inventory["stock_qty"]) if inventory else 0
                 existing_attributes = _decode_json(existing["attributes"])
-                same = (
-                    existing["title"] == row.title
-                    and existing["category"] == row.category
-                    and int(existing["price_minor"]) == row.price_minor
-                    and existing["currency"] == row.currency
-                    and existing["memory_gb"] == row.memory_gb
-                    and existing_attributes == row.attributes
-                    and existing["status"] == row.status
-                    and existing_stock == row.stock_qty
-                    and inventory is not None
-                )
-                if same:
+                product_changed_fields: list[str] = []
+                if existing["title"] != row.title:
+                    product_changed_fields.append("title")
+                if existing["category"] != row.category:
+                    product_changed_fields.append("category")
+                if int(existing["price_minor"]) != row.price_minor:
+                    product_changed_fields.append("price_minor")
+                if existing["currency"] != row.currency:
+                    product_changed_fields.append("currency")
+                if existing["memory_gb"] != row.memory_gb:
+                    product_changed_fields.append("memory_gb")
+                if existing_attributes != row.attributes:
+                    product_changed_fields.append("attributes")
+                if existing["status"] != row.status:
+                    product_changed_fields.append("status")
+                stock_changed = inventory is None or existing_stock != row.stock_qty
+                if not product_changed_fields and not stock_changed:
                     unchanged += 1
                     continue
+                new_version = int(existing["version"]) + 1
 
                 await session.execute(
                     text(
@@ -464,6 +546,15 @@ class CatalogService:
                         "sku_id": row.sku_id,
                         "stock_qty": row.stock_qty,
                     },
+                )
+                await self._enqueue_product_events(
+                    session,
+                    tenant_id,
+                    row,
+                    version=new_version,
+                    product_changed_fields=tuple(product_changed_fields) or None,
+                    stock_changed=stock_changed,
+                    stock_changed_fields=("stock_qty",),
                 )
                 updated += 1
 

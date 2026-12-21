@@ -16,6 +16,8 @@ dependencies = [
   "greenlet==3.5.6",
   "asyncpg==0.32.0",
   "alembic==1.20.1",
+  "bcrypt==5.1.0",
+  "PyJWT==2.15.1",
 ]
 
 [project.optional-dependencies]

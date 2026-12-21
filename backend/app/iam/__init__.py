@@ -1,6 +1,39 @@
-"""Tenant context, memberships and security-event helpers."""
+"""Tenant context, authentication, RBAC and security-event helpers."""
 from .audit import record_security_event
+from .auth_service import (
+    AccessTokenRevokedError,
+    AuthError,
+    AuthService,
+    AuthenticatedSession,
+    InvalidCredentialsError,
+    InvalidRefreshTokenError,
+    IssuedTokens,
+    MembershipUnavailableError,
+    RefreshTokenExpiredError,
+    RefreshTokenReplayError,
+    TenantMembership,
+    UserCredential,
+)
+from .authorization import (
+    AccessDeniedError,
+    OwnedResource,
+    authorize_own_resource,
+    is_own_resource,
+    require_permission,
+)
 from .guard import TenantGuard
+from .passwords import (
+    PasswordPolicyError,
+    hash_password,
+    verify_password,
+)
+from .rbac import (
+    ROLE_PERMISSIONS,
+    Permission,
+    Role,
+    has_permission,
+    permissions_for,
+)
 from .repository import (
     MEMBERSHIP_ROLES,
     add_member,
@@ -15,18 +48,61 @@ from .tenant import (
     clear_tenant_context,
     get_current_tenant_id,
 )
+from .tokens import (
+    AccessTokenClaims,
+    AccessTokenExpiredError,
+    InvalidAccessTokenError,
+    JwtTokenService,
+    TokenConfigurationError,
+    TokenError,
+    generate_refresh_token,
+    hash_refresh_token,
+)
 
 __all__ = [
+    "AccessDeniedError",
+    "AccessTokenClaims",
+    "AccessTokenExpiredError",
+    "AccessTokenRevokedError",
+    "AuthError",
+    "AuthService",
+    "AuthenticatedSession",
+    "InvalidAccessTokenError",
+    "InvalidCredentialsError",
+    "InvalidRefreshTokenError",
+    "IssuedTokens",
+    "JwtTokenService",
     "MEMBERSHIP_ROLES",
+    "MembershipUnavailableError",
+    "OwnedResource",
+    "PasswordPolicyError",
+    "Permission",
+    "ROLE_PERMISSIONS",
+    "RefreshTokenExpiredError",
+    "RefreshTokenReplayError",
+    "Role",
     "TenantContext",
     "TenantContextError",
     "TenantGuard",
+    "TenantMembership",
+    "TokenConfigurationError",
+    "TokenError",
+    "UserCredential",
     "add_member",
     "apply_tenant_context",
+    "authorize_own_resource",
     "build_tenant_context",
     "clear_tenant_context",
+    "generate_refresh_token",
     "get_current_tenant_id",
+    "has_permission",
+    "hash_password",
+    "hash_refresh_token",
+    "is_own_resource",
     "list_current_members",
     "list_current_tenant",
+    "permissions_for",
     "record_security_event",
+    "require_permission",
+    "verify_password",
 ]

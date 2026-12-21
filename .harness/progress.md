@@ -139,3 +139,41 @@
 - **下一步**：`M1-02`（bcrypt、JWT、轮换、RBAC）前置 `M1-01` 已通过，按 Demo A 最短路径建议下一项做 `M1-02`。复验命令：
   `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-01`
   `D://conda3//envs//commercemind//python.exe scripts\verify.py --fault F17`
+
+## 2026-12-21 18:30 (GMT+8) — M1-02 / 20261221-183003-m1-02
+
+- **任务与轮次**：`M1-02` bcrypt、JWT、轮换、RBAC / `20261221-183003-m1-02` / 2026-12-21 18:30:03 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-04`、`M1-01` 均为 passed；`infra/`、`.env`、`.env.test`、`cm_dev` 容器/卷与数据库未改动；开工时 `HEAD=680765b` 工作树干净。
+- **状态**：`passed`
+- **基线**：`680765b`（`main`）。
+- **实际修改**：
+  - `backend/migrations/versions/0003_iam_auth_sessions_rbac.py`：`iam.users` 增加 `password_hash`、`password_changed_at` 与哈希长度约束；新增 `iam.auth_sessions`（user_id、tenant_id、session_version、status、revoked_at/reason）与 `iam.refresh_tokens`（主键 `token_hash`，仅存 SHA-256 十六进制摘要；`rotated_at`、`revoked_at`、`replaced_by_hash`；格式/过期约束）；两张认证表为全局认证基础设施、不对浏览器暴露、回收 `cm_app` 的 DELETE 权限；为 `cm_migrator` 增加受限 `app.auth_lookup` 行级策略，仅由 `SECURITY DEFINER` 函数在事务内临时开启，供 `cm_app` 执行登录前查询：`iam.auth_find_user_by_email(text)`（最小用户/哈希/状态）与 `iam.auth_memberships_for_user(uuid)`（成员、租户与角色）；业务表 `tenants`/`memberships`/`users` 的强制 RLS 不变。
+  - `backend/app/core/config.py`：新增 `jwt_signing_key`（`SecretStr`）、`jwt_issuer`、`jwt_audience`、`access_token_ttl_sec`（默认 900）、`refresh_token_ttl_sec`（默认 2,592,000）、`bcrypt_rounds`（默认 12）；无内置默认签名密钥。
+  - `backend/app/iam/passwords.py`：bcrypt `hash_password`/`verify_password`（`$2b$`、随机盐、4–31 rounds 校验、空/超 72 UTF-8 字节拒绝、畸形哈希安全返回 False）。
+  - `backend/app/iam/tokens.py`：`JwtTokenService`（签名密钥至少 32 字节，缺失/过短抛 `TokenConfigurationError`；HS256；`iss/aud/sub/tid/sid/sv/role/token_use/jti/iat/exp` 完整声明；严格算法/签发者/受众/过期/结构校验；区分 `INVALID_ACCESS_TOKEN` 与 `ACCESS_TOKEN_EXPIRED`）；`generate_refresh_token`/`hash_refresh_token`（48 字节随机 URL-safe 原始令牌 + SHA-256 摘要）。
+  - `backend/app/iam/rbac.py`：`Role`（consumer/operator/support/tenant_admin/platform_admin）、`Permission` 与最小权限矩阵（运营可导入/发布但不可读私聊或管理成员；客服可领取/结单并读本店会话；租户管理员可管成员与运营权限；平台管理员仅平台跨租户只读权限；消费者仅本人导购/购物车/订单/建单权限）；`has_permission`/`permissions_for` 对未知值安全返回 False/空集。
+  - `backend/app/iam/authorization.py`：`AccessDeniedError`、`OwnedResource`、`require_permission`、`is_own_resource`、`authorize_own_resource(context, resource, role, permission)`；统一非枚举化拒绝码 `AUTHENTICATION_REQUIRED`/`PERMISSION_DENIED`/`RESOURCE_NOT_VISIBLE`，要求上下文用户、租户、资源所有者一致且权限满足。
+  - `backend/app/iam/auth_service.py`：`AuthService`（`authenticate` 用 bcrypt 校验且状态非 active 拒绝；`list_memberships`；`create_session` 校验活跃成员与启用租户后签发 JWT 与刷新令牌，仅存摘要；`refresh` 行锁串行轮换，旧令牌 `rotated_at` 非空再次提交即判定重放，撤销整会话/全部令牌并递增 `session_version`、写入 `refresh_token_replay` 安全事件，提交后再抛 `RefreshTokenReplayError`；过期/已撤销返回对应错误；成员被移除/租户停用/角色变更时刷新会撤销会话或重签新角色；`logout` 幂等撤销会话；`validate_access_token` 校验 JWT 并检查会话状态、版本、用户/租户与当前成员角色一致，旧令牌立即失效）。
+  - `backend/app/iam/__init__.py` 导出新接口；`backend/pyproject.toml` 与 `backend/requirements.lock` 锁定 `bcrypt==5.1.0`、`PyJWT==2.15.1`。
+  - `scripts/verify.py`：新增 M1-02 验收映射（10 个单元文件 + 3 个集成文件，最少 100 用例，`CMH_TEST_STACK=1`）。
+  - `tests/unit/test_passwords.py`、`tests/unit/test_tokens.py`、`tests/unit/test_rbac.py`、`tests/unit/test_authorization.py`、`tests/integration/test_m1_02_auth_rotation.py`；`tests/integration/test_m1_01_tenants_rls.py` 更新迁移后 iam 表集合与 RLS 断言。
+  - `.harness/state.json`、`.harness/progress.md`。
+- **环境/迁移影响**：在 `commercemind` conda 环境安装 `bcrypt==5.1.0`、`PyJWT==2.15.1`（清华源）并写入锁文件；未修改 `infra/`、`.env` 或数据卷。新增迁移 `0003_iam_auth_sessions_rbac` 仅在隔离测试临时库执行；`cm_dev` 的 `commercemind` 库未迁移、未重置。
+- **验证**：
+  1. `D://conda3//envs//commercemind//python.exe scripts\doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-183003-m1-02/doctor.json`、`doctor.exit`。
+  2. `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-02 --run-id 20261221-183003-m1-02` → exit 0；`tests=104, passed=104, failed=0, errors=0, skipped=0, duration≈46.7s`（91 单元 + 13 集成）。证据：`.harness/runs/20261221-183003-m1-02/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`。
+     - 单元：bcrypt 哈希/校验、空/超长/非法 rounds、畸形哈希；JWT 签发/解码/过期/篡改/错误密钥/签发者/受众/错误 `token_use`/错误算法；刷新令牌随机与摘要；RBAC 角色权限矩阵允许与拒绝、未知角色/权限；本人资源授权（同租户同用户通过；异租户/异用户/缺认证/缺资源/无权限分别拒绝并返回稳定错误码）。
+     - 集成（隔离 `cmh_local` 临时库，真实 Alembic head、真实 bcrypt 与 PostgreSQL）：大小写不敏感邮箱登录与错误密码/未知邮箱拒绝；成员列表与跨店/无成员建会话拒绝；JWT 声明、TTL、会话版本校验；数据库仅保存 64 位 SHA-256 刷新令牌摘要，原始令牌不落库；`refresh` 轮换产生新令牌并替换旧哈希；旧刷新令牌重放抛 `RefreshTokenReplayError`，会话撤销、版本 +1、全部令牌失效并落库 `refresh_token_replay/rotated_token_reused` 安全事件，旧/新访问令牌均被 `validate_access_token` 拒绝；过期刷新令牌被拒且不轮换；登出幂等撤销并拒绝访问/刷新；成员角色由 consumer 改 support 后旧访问令牌失效、刷新得到 support；删除成员后刷新触发 `membership_unavailable` 撤销会话并记录 `auth_session_revoked`。
+  3. 回归复验：`verify.py --task M1-01`（run `20261221-183100-m1-01-r2`）→ 37/37；`verify.py --fault F17`（run `20261221-183231-f17-r2`）→ 1/1；`verify.py --task M0-02`（run `20261221-183137-m0-02-r3`）→ 20/20；均已保存报告与 doctor 证据。
+  4. 测试临时库全部在 `finally` 删除；`cmh_local-postgres-1` 测试夹具结束后 `Exited (0)`，数据卷保留；`cm_dev` 18 个常驻容器保持运行未改动。
+- **证据**：`.harness/runs/20261221-183003-m1-02/`、`.harness/runs/20261221-183100-m1-01-r2/`、`.harness/runs/20261221-183231-f17-r2/`、`.harness/runs/20261221-183137-m0-02-r3/`；`backend/migrations/versions/0003_iam_auth_sessions_rbac.py`；`backend/app/iam/`；`tests/integration/test_m1_02_auth_rotation.py`；`tests/unit/test_passwords.py`、`test_tokens.py`、`test_rbac.py`、`test_authorization.py`；`backend/requirements.lock`。
+- **遗留与风险 / 未执行项**：
+  - 通用本人资源授权以 `OwnedResource` 与单元测试验证；真实订单归属、订单查询/售后归属在 M6-01 等后续任务验收。
+  - 登录/切店 HTTP 接口、浏览器 Cookie（HttpOnly/Secure/SameSite）、来源校验/CSRF、登录响应与会话版本控制的 HTTP 层行为属于 M1-03，本轮未实现/未验证真实浏览器。
+  - `platform_admin` 跨租户明细限时授权与审计尚未实现，仅权限矩阵保留只读权限位。
+  - 迁移 `0003` 尚未应用到 `cm_dev` 的 `commercemind` 业务库；未重置任何数据库。
+  - `INF-01` 原有待验证项保留：Langfuse 真实 Trace 写入、Span 业务落库。
+  - 用户提供的 DeepSeek API Key 未写入任何文件/日志/状态；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
+- **环境/进程**：未启动/停止任何 `cm_dev` 容器；测试夹具启动并停止 `cmh_local-postgres-1`；临时测试库已删除。
+- **下一步**：`M1-03`（登录切店和版本控制）前置 M1-02 与 M0-04 均已通过，按 Demo A 最短路径下一步做 M1-03。复验命令：
+  `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-02`

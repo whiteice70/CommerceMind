@@ -19,6 +19,13 @@ class Settings(BaseSettings):
     model_mode: str = "fixture"
     allow_paid_llm: bool = False
 
+    jwt_signing_key: SecretStr = SecretStr("")
+    jwt_issuer: str = "commercemind-api"
+    jwt_audience: str = "commercemind-web"
+    access_token_ttl_sec: int = 900
+    refresh_token_ttl_sec: int = 2_592_000
+    bcrypt_rounds: int = 12
+
     pg_host: str = "postgres"
     pg_port: int = 5432
     postgres_db: str = "commercemind"

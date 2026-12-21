@@ -104,6 +104,31 @@ TASK_SPECS: dict[str, dict] = {
             "F17 仅验证数据库事务租户上下文与成员/安全事件路径；模型、缓存、检索与订单层跨店隔离由后续任务验收；未验证真实浏览器/SSE",
         ],
     },
+    "M1-02": {
+        "title": "bcrypt、JWT、轮换、RBAC",
+        "tests": [
+            "tests/unit/test_health.py",
+            "tests/unit/test_doctor.py",
+            "tests/unit/test_verify_contract.py",
+            "tests/unit/test_db_config.py",
+            "tests/unit/test_readiness.py",
+            "tests/unit/test_tenant_context.py",
+            "tests/unit/test_passwords.py",
+            "tests/unit/test_tokens.py",
+            "tests/unit/test_rbac.py",
+            "tests/unit/test_authorization.py",
+            "tests/integration/test_m0_02_database.py",
+            "tests/integration/test_m1_01_tenants_rls.py",
+            "tests/integration/test_m1_02_auth_rotation.py",
+        ],
+        "min_tests": 100,
+        "mode": "unit+integration",
+        "env": {"CMH_TEST_STACK": "1"},
+        "boundaries": [
+            "真实执行：pytest 单元测试 + 隔离 cmh_local PostgreSQL 临时库迁移、bcrypt 登录查询、JWT 签发与校验、刷新令牌轮换/旧凭证重放撤销会话、登出与成员角色/归属失效",
+            "通用本人资源授权以 OwnedResource 与单测覆盖；真实订单归属与订单接口由 M6-01 验证；登录/切店 HTTP 接口、Cookie/CSRF 与浏览器流程由 M1-03 实现并验收",
+        ],
+    },
 }
 
 FAULT_SPECS: dict[str, dict] = {

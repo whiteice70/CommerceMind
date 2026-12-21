@@ -225,11 +225,21 @@ def test_migration_head_and_rls_flags(m1_db):
     version, flags = asyncio.run(scenario())
 
     assert version == _head_revision()
-    assert set(flags) == {"memberships", "security_events", "tenants", "users"}
+    assert set(flags) == {
+        "auth_sessions",
+        "memberships",
+        "refresh_tokens",
+        "security_events",
+        "tenants",
+        "users",
+    }
     assert flags["tenants"] == (True, True)
     assert flags["memberships"] == (True, True)
     assert flags["users"] == (True, True)
     assert flags["security_events"] == (False, False)
+    # Auth session tables are global authentication infrastructure (no raw tokens).
+    assert flags["auth_sessions"] == (False, False)
+    assert flags["refresh_tokens"] == (False, False)
 
 
 def test_missing_context_hides_rows_and_blocks_writes(m1_db):

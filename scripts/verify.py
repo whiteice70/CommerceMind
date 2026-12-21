@@ -140,6 +140,49 @@ TASK_SPECS: dict[str, dict] = {
             "未漂移/部署 cm_dev：本轮不重启共享 cm_dev 容器、不应用 cm_dev 业务库迁移（0002–0006 仍仅在隔离库验证）；CI 工作流未在 GitHub 托管 runner 实际运行；完整 F15（Langfuse/Loki/Span 离线缓冲、告警与恢复计数）按计划留在 M5-02；未验证多进程/高并发长时间压测、真实 Langfuse Trace、真实模型费用 Span；collector 容器仅测试临时启动并删除",
         ],
     },
+    "M0-05": {
+        "title": "异步 Redis、SingleFlight、熔断",
+        "tests": [
+            "tests/unit/test_health.py",
+            "tests/unit/test_doctor.py",
+            "tests/unit/test_verify_contract.py",
+            "tests/unit/test_db_config.py",
+            "tests/unit/test_readiness.py",
+            "tests/unit/test_tenant_context.py",
+            "tests/unit/test_passwords.py",
+            "tests/unit/test_tokens.py",
+            "tests/unit/test_rbac.py",
+            "tests/unit/test_authorization.py",
+            "tests/unit/test_csrf.py",
+            "tests/unit/test_checkpoint_config.py",
+            "tests/unit/test_turns.py",
+            "tests/unit/test_catalog.py",
+            "tests/unit/test_guide_rules.py",
+            "tests/unit/test_chat_stream.py",
+            "tests/unit/test_error_responses.py",
+            "tests/unit/test_observability.py",
+            "tests/unit/test_ci_contract.py",
+            "tests/unit/test_cache.py",
+            "tests/integration/test_m0_02_database.py",
+            "tests/integration/test_m0_03_span_writer.py",
+            "tests/integration/test_m0_05_redis_cache.py",
+            "tests/integration/test_m1_01_tenants_rls.py",
+            "tests/integration/test_m1_02_auth_rotation.py",
+            "tests/integration/test_m1_03_auth_http.py",
+            "tests/integration/test_m1_04_checkpoint_saver.py",
+            "tests/integration/test_m1_06_turns.py",
+            "tests/integration/test_m2_01_catalog.py",
+            "tests/integration/test_m4_04_chat_sse.py",
+            "tests/integration/test_m4_07_guide_graph.py",
+        ],
+        "min_tests": 350,
+        "mode": "unit+integration",
+        "env": {"CMH_TEST_STACK": "1", "CMH_TEST_REDIS": "1"},
+        "boundaries": [
+            "真实执行：pytest 单元/集成 + 隔离 cmh_local Redis 缓存（127.0.0.1:16379，requirepass）+ PostgreSQL 临时库：异步 Redis 客户端、带环境/租户/类型/版本与规范化哈希的缓存键；SingleFlight 合并 50 个同进程重叠请求仅回源一次，取消单个等待者不影响其他等待者，全部取消后共享加载被取消且注册表/任务无残留；熔断 closed→open→half_open 单探测→closed 与过期许可忽略；命中率 HIT/(HIT+MISS) 及 ERROR/BYPASS/COALESCED 分列、零分母 N/A；回源并发预算与队列超时；真实 Redis TTL 与哈希键；协议代理切断 Redis 后 50 并发同键合并回源、权限逐请求核主库、熔断开启后零新连接、回源并发受限、恢复后探测预热并恢复缓存命中",
+            "F07 本轮覆盖通用异步缓存层与通用 Redis 故障域；商品静态详情/搜索候选/FAQ 业务接入、缓存失效与版本就绪规则由 M2-04/M3-06/M4-05 验收；未验证 Redis 集群/主从高可用、跨进程 SingleFlight 或长时间压力；未修改共享 cm_dev 容器/数据",
+        ],
+    },
     "M1-01": {
         "title": "租户、成员、RLS",
         "tests": [
@@ -424,6 +467,19 @@ TASK_SPECS: dict[str, dict] = {
 }
 
 FAULT_SPECS: dict[str, dict] = {
+    "F07": {
+        "title": "F07 Redis 缓存断开：合并限量回源、权限核主库与逐步预热",
+        "tests": [
+            "tests/integration/test_m0_05_redis_cache.py::test_fault_f07_redis_disconnect_bounded_coalesced_fallback_and_recovery",
+        ],
+        "min_tests": 1,
+        "mode": "integration+fault",
+        "env": {"CMH_TEST_STACK": "1", "CMH_TEST_REDIS": "1"},
+        "boundaries": [
+            "真实执行隔离 cmh_local Redis 缓存（127.0.0.1:16379）与本地 TCP 代理：正常填缓存/命中基线、代理切断后 50 并发同键仅一次回源且权限逐请求核主库、连接池预算内连接尝试并有界失败、熔断打开后无新缓存连接且不同键回源并发受限、撤权请求被拒、恢复窗口后半开探测成功重回缓存并命中",
+            "F07 本轮验证 M0-05 通用缓存层；商品/候选/FAQ 业务缓存接入与版本失效在 M2-04/M3-06/M4-05 复验；未验证 Redis 集群、多进程并发或长时间稳定性",
+        ],
+    },
     "F08": {
         "title": "F08 业务库连接池耗尽：有界等待/等待释放连接/恢复",
         "tests": [

@@ -24,9 +24,9 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def run_teststack(action: str, timeout: int = 240) -> None:
+def run_teststack(action: str, timeout: int = 240, extra_args: list[str] | None = None) -> None:
     completed = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "teststack.py"), action],
+        [sys.executable, str(ROOT / "scripts" / "teststack.py"), action, *(extra_args or [])],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -51,8 +51,9 @@ def isolated_test_env() -> dict[str, str]:
     assert env.get("PG_HOST") == "postgres"
     for key in ("PG_ADMIN_PASSWORD", "PG_MIGRATOR_PASSWORD", "PG_APP_PASSWORD"):
         assert env.get(key), f"{key} missing in infra/.env.test"
-    run_teststack("up")
+    flags = ["--with-redis"] if os.environ.get("CMH_TEST_REDIS") == "1" else []
+    run_teststack("up", extra_args=flags)
     try:
         yield env
     finally:
-        run_teststack("stop")
+        run_teststack("stop", extra_args=flags)

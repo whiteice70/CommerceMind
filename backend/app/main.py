@@ -23,6 +23,7 @@ from app.iam import (
     JwtTokenService,
     TokenConfigurationError,
 )
+from app.infrastructure.cache import AsyncRedisCache
 from app.infrastructure.db import (
     check_database_ready,
     create_db_engine,
@@ -70,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.csrf_service = None
             app.state.token_service = None
         app.state.telemetry = ApiTelemetry(active_settings)
+        app.state.cache = AsyncRedisCache.from_settings(active_settings)
         try:
             checkpoint_runtime = await open_checkpoint_runtime(active_settings)
             app.state.checkpoint_runtime = checkpoint_runtime
@@ -106,6 +108,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             telemetry = getattr(app.state, "telemetry", None)
             if telemetry is not None:
                 telemetry.shutdown()
+            cache = getattr(app.state, "cache", None)
+            if cache is not None:
+                await cache.aclose()
             await engine.dispose()
 
     app = FastAPI(

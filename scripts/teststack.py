@@ -96,7 +96,23 @@ def _health(cid: str) -> str:
     return completed.stdout.strip()
 
 
-def _cmd_up() -> int:
+def _wait_healthy(service: str, timeout: int = 90) -> tuple[bool, str]:
+    cid = _compose_ps_q(service)
+    if not cid:
+        return False, "container not found"
+    deadline = time.time() + timeout
+    status = "unknown"
+    while time.time() < deadline:
+        status = _health(cid)
+        if status == "healthy":
+            return True, status
+        if status in {"unhealthy", "exited", "dead"}:
+            return False, status
+        time.sleep(1)
+    return False, status
+
+
+def _cmd_up(with_redis: bool = False) -> int:
     _guard()
     config_check = _run(_compose() + ["config", "--quiet"], timeout=60)
     if config_check.returncode != 0:
@@ -104,30 +120,20 @@ def _cmd_up() -> int:
         print(config_check.stderr.strip()[:500], file=sys.stderr)
         return 2
 
-    started = _run(_compose() + ["up", "-d", "postgres"], timeout=180)
+    services = ["postgres"]
+    if with_redis:
+        services.append("redis-cache")
+    started = _run(_compose() + ["up", "-d", *services], timeout=180)
     if started.returncode != 0:
-        print("ERROR: failed to start cmh_local postgres test stack", file=sys.stderr)
+        print("ERROR: failed to start cmh_local services: " + ",".join(services), file=sys.stderr)
         print((started.stderr or started.stdout).strip()[-800:], file=sys.stderr)
         return 1
 
-    cid = _compose_ps_q("postgres")
-    if not cid:
-        print("ERROR: cmh_local postgres container not found after up", file=sys.stderr)
-        return 1
-
-    deadline = time.time() + 90
-    status = "unknown"
-    while time.time() < deadline:
-        status = _health(cid)
-        if status == "healthy":
-            break
-        if status in {"unhealthy", "exited", "dead"}:
-            print(f"ERROR: cmh_local postgres is {status}", file=sys.stderr)
+    for service in services:
+        healthy, status = _wait_healthy(service)
+        if not healthy:
+            print(f"ERROR: cmh_local {service} is {status}", file=sys.stderr)
             return 1
-        time.sleep(1)
-    if status != "healthy":
-        print(f"ERROR: cmh_local postgres did not become healthy (last={status})", file=sys.stderr)
-        return 1
 
     init = _run(_compose() + ["run", "--rm", "--no-deps", "-T", "postgres-init"], timeout=180)
     if init.returncode != 0:
@@ -136,20 +142,26 @@ def _cmd_up() -> int:
         return 1
 
     print(
-        f"teststack up: project={PROJECT} service=postgres "
-        f"host=127.0.0.1 port={TEST_PORT} status=healthy init=ok"
+        f"teststack up: project={PROJECT} services={','.join(services)} "
+        f"host=127.0.0.1 pg_port={TEST_PORT} status=healthy init=ok"
+        + (" redis_port=16379" if with_redis else "")
     )
     return 0
 
 
-def _cmd_stop() -> int:
+def _cmd_stop(with_redis: bool = False) -> int:
     _guard()
-    completed = _run(_compose() + ["stop", "postgres"], timeout=90)
+    services = ["postgres"]
+    # Stop redis-cache whenever a cmh_local container exists, even if the
+    # caller omitted the flag, so no test service lingers.
+    if with_redis or _compose_ps_q("redis-cache"):
+        services.append("redis-cache")
+    completed = _run(_compose() + ["stop", *services], timeout=90)
     if completed.returncode != 0:
-        print("ERROR: failed to stop cmh_local postgres", file=sys.stderr)
+        print("ERROR: failed to stop cmh_local services: " + ",".join(services), file=sys.stderr)
         print((completed.stderr or completed.stdout).strip()[-500:], file=sys.stderr)
         return 1
-    print(f"teststack stop: project={PROJECT} service=postgres (volumes preserved)")
+    print(f"teststack stop: project={PROJECT} services={','.join(services)} (volumes preserved)")
     return 0
 
 
@@ -168,11 +180,16 @@ def _cmd_status() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["up", "stop", "status"])
+    parser.add_argument(
+        "--with-redis",
+        action="store_true",
+        help="also start/stop the isolated redis-cache service (host port 16379)",
+    )
     args = parser.parse_args(argv)
     if args.action == "up":
-        return _cmd_up()
+        return _cmd_up(with_redis=args.with_redis)
     if args.action == "stop":
-        return _cmd_stop()
+        return _cmd_stop(with_redis=args.with_redis)
     return _cmd_status()
 
 

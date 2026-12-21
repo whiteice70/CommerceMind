@@ -501,3 +501,46 @@
   - 既有 `INF-01` Langfuse 真实 Trace 写入待验证项保留；`cm_dev` 业务库仍未应用 `0002`–`0006`。
 - **下一步**：`M0-05`（异步 Redis、SingleFlight、熔断）依赖 M0-03 已满足；也可按依赖并行推进 `M2-02`（Outbox 与 Kafka 消费，F10）、`M3-01`、`M4-01`。复验命令：
   `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M0-03`
+
+
+## 2026-12-21 21:43 (GMT+8) — M0-05 / 20261221-213802-m0-05
+
+- **任务与轮次**：`M0-05` 异步 Redis、SingleFlight、熔断 / `20261221-213802-m0-05` / 2026-12-21 21:38:02 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-03`、`M0-04`、`M1-01`、`M1-02`、`M1-03`、`M1-04`、`M1-06`、`M2-01`、`M4-07`、`M4-04` 均为 passed；开工时 `HEAD=36852c1` 工作树干净；未重置/重启 `cm_dev` 容器/卷/数据库，未改动 `cm_mvp`。
+- **状态**：`passed`
+- **基线**：`36852c1`（`main`）。
+- **实际修改**：
+  - **异步 Redis 缓存层**：新增 `backend/app/infrastructure/cache.py`（经 `infrastructure/__init__.py` 导出）：
+    - `build_cache_key(env, tenant_id, kind, version, scope)`：键格式 `cm:v1:<env>:<tenant>:<kind>:<version>:<sha256>`；校验环境/租户/类型/版本 token，`scope` 规范化 JSON（`sort_keys`、紧凑分隔、禁止 NaN）后 SHA-256；原文、凭证不进入键名；不合法键段/不可序列化 scope 抛 `ValueError`。
+    - `SingleFlight`：进程内按 key 合并异步加载；`asyncio.shield` 保护共享任务，单个等待者取消不影响其他等待者；最后一个等待者取消时取消共享任务并立即移除注册表项；完成/异常/取消均清理回调并取回异常避免未检索告警；暴露 `inflight/waiters/coalesced_calls/started_calls`。
+    - `CircuitBreaker`：closed → open（连续失败达阈值）→ half_open（恢复窗口后、至多 `half_open_max_calls` 个探测）→ 成功 closed / 失败重开；带 epoch 过期许可忽略与取消时探测槽释放；可注入单调时钟。
+    - `AsyncRedisCache`：有界 `redis.asyncio.Redis` 连接池（`max_connections`、connect/socket 超时、`Retry(NoBackoff(), 0)` 不重试、`decode_responses=True`、无隐含 health check）；缓存操作受 `operation_max_concurrency` 信号量与有界等待约束（本地排队超时按 bypass 处理，不误触熔断）；`get_or_load(key, loader, ttl_seconds, authorize)` 每请求先调用主库侧 `authorize`（拒绝抛 `CacheAccessDenied`，不读缓存/不回源），再查缓存；MISS/ERROR/BYPASS 后经 SingleFlight 合并回源；回源加载受 `fallback_max_concurrency` 信号量与 `fallback_queue_timeout` 约束（超时抛 `CacheFallbackOverloaded` 并计 `rejected`），None 不缓存，写失败不回滚响应；JSON 序列化/反序列化，损坏缓存按 miss 处理；统计 `hit/miss/error/bypass/coalesced/loads/write_errors/rejected`，有效命中率 `HIT/(HIT+MISS)`、零分母 `N/A`；`ping()` 受熔断与操作预算保护；`aclose()` 幂等。
+    - 新增依赖 `redis==5.2.1`（`backend/pyproject.toml`、`backend/requirements.lock`；conda 环境已安装）；`pip check` 无冲突。
+  - **配置与应用接线**：
+    - `backend/app/core/config.py`：新增 `CACHE_HOST/PORT/DB/PASSWORD`（`SecretStr`）、connect/socket/operation queue 超时、连接池上限、熔断阈值/恢复窗口/半开探测上限、回源并发与排队超时；校验 `half_open_max_calls <= pool_max_connections` 及范围。
+    - `backend/app/main.py`：lifespan 创建 `app.state.cache = AsyncRedisCache.from_settings(settings)`（构造不连接 Redis，Redis 故障不阻断 live/ready 或认证），关闭时幂等 `aclose()`。
+  - **隔离测试栈**：
+    - `deploy/compose.test.yaml`：仅为 `cmh_local` 覆盖发布 `redis-cache` 至 `127.0.0.1:${REDIS_TEST_PORT:-16379}:6379`。
+    - `scripts/teststack.py`：`up/stop` 支持 `--with-redis`（或环境 `CMH_TEST_REDIS=1` 经 `tests/integration/conftest.py` 传入）；`up` 统一等待 postgres/redis-cache healthy 后执行 `postgres-init`；`stop` 发现存在 `cmh_local` redis-cache 容器时一并停止，保留卷。`tests/integration/conftest.py` 的 `run_teststack` 支持附加参数。
+  - **测试与验收映射**：
+    - 单元 `tests/unit/test_cache.py`（11 项）：键构建/哈希/非法段；50 并发同键 SingleFlight 仅加载一次；单个等待者取消与全部取消（任务/注册表无残留、后续可重新加载）；错误共享后重试；熔断状态机/单探测/过期许可；HIT/MISS 指标、命中仍逐请求鉴权、拒绝不读缓存不回源；零分母 N/A；None 不缓存/损坏条目/不可序列化与写失败；Redis 故障开熔断 bypass 与恢复探测命中；50 并发故障回源仅一次 + 不同键回源并发受限 + 排队超时拒绝；`ping` 与配置校验/客户端构造。
+    - 集成 `tests/integration/test_m0_05_redis_cache.py`（3 项，隔离 `cmh_local` 真实 Redis 127.0.0.1:16379 + requirepass）：50 并发同键真实 Redis 仅加载一次（50 MISS、49 COALESCED、0 HIT）、哈希键/TTL=60/JSON 值、第二轮 10 并发全部命中且鉴权每请求执行、撤权拒绝且不回源；全部/部分取消后无残留、未写入缓存、可重新加载；F07 经本地 TCP 代理切断/恢复真实 Redis：基线填缓存与命中、50 并发断开后合并回源一次且 50 次鉴权、连接尝试不超过连接池上限、熔断打开、熔断期零新连接且 10 个 bypass 请求均无缓存尝试、撤权拒绝、6 个不同键回源并发峰值≤2、恢复窗口后半开探测成功闭环并重新命中。
+    - `scripts/verify.py`：新增 M0-05（298 单元 + 57 集成 = 355 项，`min_tests=350`，`CMH_TEST_STACK=1`、`CMH_TEST_REDIS=1`）与 F07 故障映射（1 项，同环境）；边界说明只验证通用缓存层与通用故障域，业务接入/版本失效在 M2-04/M3-06/M4-05。
+- **环境/迁移影响**：
+  - conda `commercemind` 安装 `redis==5.2.1`；无数据库迁移/无 Compose 常驻服务改动。
+  - `cmh_local` 测试栈按需启动 postgres + redis-cache（127.0.0.1:15432/16379，独立测试凭据），测试结束后均 `Exited (0)`，卷保留；无临时容器残留。
+  - 未改动/重启共享 `cm_dev`（18 个常驻容器保持运行）；未输出/写入任何真实密钥；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持；`compose config --quiet`（cmh_local test override）通过。
+- **验证**：
+  1. `D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-213802-m0-05/doctor.json`、`doctor.exit`。
+  2. `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M0-05 --run-id 20261221-213802-m0-05` → exit 0；**355/355 通过**（298 单元 + 57 集成；0 失败/0 跳过；耗时 175.5s）。证据：`.harness/runs/20261221-213802-m0-05/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`。
+  3. `D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F07 --run-id 20261221-214119-f07` → exit 0；**1/1 通过**（耗时 13.968s）。证据：`.harness/runs/20261221-214119-f07/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`。
+  4. 手工定向运行（开发迭代）：`CMH_TEST_STACK=1 CMH_TEST_REDIS=1 pytest tests/integration/test_m0_05_redis_cache.py -q` → 3/3 通过；`pytest tests/unit/test_cache.py -q` → 11/11 通过；`pip check` 无冲突。
+- **证据**：`.harness/runs/20261221-213802-m0-05/`、`.harness/runs/20261221-214119-f07/`；`backend/app/infrastructure/cache.py`、`backend/app/core/config.py`、`backend/app/main.py`、`deploy/compose.test.yaml`、`scripts/teststack.py`、`scripts/verify.py`、`tests/unit/test_cache.py`、`tests/integration/test_m0_05_redis_cache.py`。
+- **遗留与风险 / 未执行项**：
+  - 本轮仅交付通用异步缓存层；商品静态详情、搜索候选、公开 FAQ、短时向量复用等业务缓存接入、缓存键业务字段与版本/就绪规则、失效和回填防护由 `M2-04/M3-06/M4-05` 验收。
+  - SingleFlight 为同进程内合并，跨进程/多实例不合并；未验证 Redis 集群/主从切换/高可用、网络抖动长时间压测、真实高并发压测。
+  - F07 在 M0-05 覆盖通用 Redis 故障降级与恢复；后续 M3-06/M5-03 需按业务场景复验 F07 与配额/流中撤权。
+  - 共享 `cm_dev` 的 `redis-cache` 与业务库仍未应用新应用代码/迁移（既有待验证项保留）。
+- **下一步**：`M2-02`（Outbox 与 Kafka 消费，F10；前置 M2-01 已满足），随后 `M2-03`（Inbox/jobs/Celery/补偿，F11/F12）与 `M2-04`（商品版本与静态缓存，依赖 M2-03、M0-05，F10/F12）；`M3-01`、`M4-01` 可并行。复验命令：
+  `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M0-05`
+  `D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F07`

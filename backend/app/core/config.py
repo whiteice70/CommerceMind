@@ -79,6 +79,22 @@ class Settings(BaseSettings):
         default=2_000_000, ge=1024, le=32_000_000
     )
 
+    # Shared async Redis cache. Failure degrades to coalesced origin loads and
+    # never bypasses primary authorization, billing or idempotency.
+    cache_host: str = "redis-cache"
+    cache_port: int = Field(default=6379, ge=1, le=65535)
+    cache_db: int = Field(default=0, ge=0, le=15)
+    cache_password: SecretStr = SecretStr("")
+    cache_connect_timeout_sec: float = Field(default=0.5, gt=0, le=5)
+    cache_socket_timeout_sec: float = Field(default=0.5, gt=0, le=5)
+    cache_pool_max_connections: int = Field(default=8, ge=1, le=32)
+    cache_operation_queue_timeout_sec: float = Field(default=1.0, gt=0, le=5)
+    cache_circuit_failure_threshold: int = Field(default=3, ge=1, le=20)
+    cache_circuit_recovery_timeout_sec: float = Field(default=5.0, gt=0, le=60)
+    cache_circuit_half_open_max_calls: int = Field(default=1, ge=1, le=4)
+    cache_fallback_max_concurrency: int = Field(default=8, ge=1, le=64)
+    cache_fallback_queue_timeout_sec: float = Field(default=1.0, gt=0, le=10)
+
     # OpenTelemetry SDK -> Collector -> Span Writer. Disabled by default so
     # unit tests never attempt network export.
     telemetry_enabled: bool = False
@@ -141,6 +157,10 @@ class Settings(BaseSettings):
             )
         if self.span_writer_db_user == self.pg_user:
             raise ValueError("SPAN_WRITER_DB_USER must differ from PG_USER")
+        if self.cache_circuit_half_open_max_calls > self.cache_pool_max_connections:
+            raise ValueError(
+                "CACHE_CIRCUIT_HALF_OPEN_MAX_CALLS must not exceed CACHE_POOL_MAX_CONNECTIONS"
+            )
         return self
 
     def sqlalchemy_url(self) -> URL:

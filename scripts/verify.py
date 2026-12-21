@@ -129,6 +129,54 @@ TASK_SPECS: dict[str, dict] = {
             "通用本人资源授权以 OwnedResource 与单测覆盖；真实订单归属与订单接口由 M6-01 验证；登录/切店 HTTP 接口、Cookie/CSRF 与浏览器流程由 M1-03 实现并验收",
         ],
     },
+    "M1-03": {
+        "title": "登录切店和版本控制",
+        "runner": "fullstack",
+        "mode": "unit+integration+frontend",
+        "mode_desc": "pytest 后端测试 + 前端 Vitest/类型检查/生产构建（HttpOnly Cookie、Origin/CSRF、切店版本与旧响应抑制）",
+        "min_tests": 134,
+        "backend_min_tests": 110,
+        "frontend_min_tests": 18,
+        "tests": [
+            "tests/unit/test_health.py",
+            "tests/unit/test_doctor.py",
+            "tests/unit/test_verify_contract.py",
+            "tests/unit/test_db_config.py",
+            "tests/unit/test_readiness.py",
+            "tests/unit/test_tenant_context.py",
+            "tests/unit/test_passwords.py",
+            "tests/unit/test_tokens.py",
+            "tests/unit/test_rbac.py",
+            "tests/unit/test_authorization.py",
+            "tests/unit/test_csrf.py",
+            "tests/integration/test_m0_02_database.py",
+            "tests/integration/test_m1_01_tenants_rls.py",
+            "tests/integration/test_m1_02_auth_rotation.py",
+            "tests/integration/test_m1_03_auth_http.py",
+        ],
+        "env": {"CMH_TEST_STACK": "1"},
+        "test_packages": [
+            {
+                "package": "@commercemind/http-client",
+                "min_tests": 12,
+                "junit": "junit-http-client.xml",
+                "output": "vitest-http-client.txt",
+            },
+            {
+                "package": "@commercemind/consumer",
+                "min_tests": 8,
+                "junit": "junit-consumer.xml",
+                "output": "vitest-consumer.txt",
+            },
+        ],
+        "typecheck_packages": ["@commercemind/http-client"],
+        "build_package": "@commercemind/consumer",
+        "build_artifact": "frontend/apps/consumer/dist/index.html",
+        "boundaries": [
+            "真实执行：pytest 单元/集成 + 隔离 cmh_local PostgreSQL HTTP 层（登录选店、HttpOnly/Secure/SameSite Cookie、Origin/CSRF、刷新重放、切店版本、登出与撤权）+ Vitest 前端认证 store（旧响应/旧错误丢弃）与消费者生产构建",
+            "Cookie 流程使用 FastAPI TestClient（HTTPS 基址）验证属性与行为；未运行真实浏览器/端到端点击；业务 SSE、订单归属与检索仍由 M4-04/M6-01 等后续任务验收",
+        ],
+    },
 }
 
 FAULT_SPECS: dict[str, dict] = {
@@ -461,10 +509,11 @@ def run_frontend_task(task_id: str, spec: dict, run_dir: Path) -> dict:
         reasons.extend(build_reasons)
     steps.append(step)
 
-    if totals["tests"] < int(spec["min_tests"]):
+    frontend_min_tests = int(spec.get("frontend_min_tests", spec["min_tests"]))
+    if totals["tests"] < frontend_min_tests:
         all_passed = False
         reasons.append(
-            f"collected {totals['tests']} frontend tests, below required {spec['min_tests']}"
+            f"collected {totals['tests']} frontend tests, below required {frontend_min_tests}"
         )
 
     exit_code = 0
@@ -481,6 +530,82 @@ def run_frontend_task(task_id: str, spec: dict, run_dir: Path) -> dict:
         "duration_sec": round(sum(float(s["duration_sec"]) for s in steps), 3),
         "steps": steps,
         "command": [s["command"] for s in steps],
+    }
+
+
+def run_fullstack_task(task_id: str, spec: dict, run_dir: Path) -> dict:
+    """Run backend pytest and frontend checks into one combined evidence set."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    backend = run_pytest(
+        spec["tests"],
+        run_dir=run_dir,
+        min_tests=int(spec.get("backend_min_tests", 1)),
+        extra_env=spec.get("env"),
+    )
+    frontend = run_frontend_task(task_id, spec, run_dir)
+
+    backend_counts = {
+        "tests": int(backend["counts"].get("tests", 0) or 0),
+        "passed": max(
+            int(backend["counts"].get("tests", 0) or 0)
+            - int(backend["counts"].get("failures", 0) or 0)
+            - int(backend["counts"].get("errors", 0) or 0)
+            - int(backend["counts"].get("skipped", 0) or 0),
+            0,
+        ),
+        "failed": int(backend["counts"].get("failures", 0) or 0),
+        "errors": int(backend["counts"].get("errors", 0) or 0),
+        "skipped": int(backend["counts"].get("skipped", 0) or 0),
+    }
+    junit_path = Path(backend["junit"])
+    backend_step = {
+        "name": "pytest",
+        "command": " ".join(backend["command"]),
+        "exit_code": backend["exit_code"],
+        "timed_out": backend.get("timed_out", False),
+        "duration_sec": backend["duration_sec"],
+        "passed": backend["passed"],
+        "reasons": list(backend["reasons"]),
+        "counts": backend_counts,
+        "junit": str(junit_path.relative_to(ROOT)).replace("\\", "/")
+        if junit_path.exists()
+        else None,
+    }
+
+    counts = {
+        key: backend_counts[key] + int(frontend["counts"].get(key, 0) or 0)
+        for key in ("tests", "passed", "failed", "errors", "skipped")
+    }
+    reasons = list(backend["reasons"]) + list(frontend["reasons"])
+    all_passed = bool(backend["passed"] and frontend["passed"])
+    if counts["tests"] < int(spec["min_tests"]):
+        all_passed = False
+        reasons.append(
+            f"collected {counts['tests']} combined tests, below required {spec['min_tests']}"
+        )
+    exit_code = 0
+    if not all_passed:
+        exit_code = next(
+            (
+                int(step["exit_code"])
+                for step in [backend_step, *frontend["steps"]]
+                if isinstance(step.get("exit_code"), int) and step["exit_code"] != 0
+            ),
+            1,
+        )
+    extra_evidence = {}
+    pytest_output = run_dir / "pytest-output.txt"
+    if pytest_output.exists():
+        extra_evidence["pytest_output"] = str(pytest_output.relative_to(ROOT)).replace("\\", "/")
+    return {
+        "passed": all_passed,
+        "exit_code": exit_code,
+        "counts": counts,
+        "reasons": reasons,
+        "duration_sec": round(float(backend["duration_sec"]) + float(frontend["duration_sec"]), 3),
+        "steps": [backend_step, *frontend["steps"]],
+        "command": [" ".join(backend["command"]), *frontend["command"]],
+        "extra_evidence": extra_evidence,
     }
 
 
@@ -522,6 +647,7 @@ def _write_frontend_evidence(
             "junit": junit_files[0] if junit_files else None,
             "junit_files": junit_files,
             "build_artifact": spec["build_artifact"],
+            **result.get("extra_evidence", {}),
         },
     }
     (run_dir / "report.json").write_text(
@@ -534,7 +660,7 @@ def _write_frontend_evidence(
         f"- 状态：{status}",
         f"- 任务：{spec['title']}",
         f"- 时间：{now}",
-        f"- 模式：{spec['mode']}（真实执行前端测试、类型检查与生产构建）",
+        f"- 模式：{spec['mode']}（{spec.get('mode_desc', '真实执行前端测试、类型检查与生产构建')}）",
         f"- 实测计数：tests={counts['tests']}, passed={counts['passed']}, failed={counts['failed']}, errors={counts['errors']}, skipped={counts['skipped']}, duration={result['duration_sec']}s",
         f"- 总退出码：{result['exit_code']}",
         "",
@@ -695,6 +821,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if spec.get("runner") == "frontend":
         result = run_frontend_task(target_id, spec, run_dir)
+        report = _write_frontend_evidence(target_id, spec, run_id, run_dir, result)
+    elif spec.get("runner") == "fullstack":
+        result = run_fullstack_task(target_id, spec, run_dir)
         report = _write_frontend_evidence(target_id, spec, run_id, run_dir, result)
     else:
         result = run_pytest(

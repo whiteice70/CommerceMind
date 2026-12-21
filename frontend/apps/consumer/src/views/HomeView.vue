@@ -2,6 +2,7 @@
 import { normalizeApiError } from "@commercemind/http-client";
 import { ref } from "vue";
 
+import AuthPanel from "../components/AuthPanel.vue";
 import {
   SIMULATED_REQUEST_ID,
   demoClient,
@@ -33,6 +34,8 @@ async function simulateApiFailure() {
       HTTP 客户端与错误可追溯链路。
     </p>
   </section>
+
+  <AuthPanel />
 
   <section class="grid" aria-label="后续能力">
     <article class="feature-card">

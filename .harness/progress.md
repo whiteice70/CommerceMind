@@ -177,3 +177,45 @@
 - **环境/进程**：未启动/停止任何 `cm_dev` 容器；测试夹具启动并停止 `cmh_local-postgres-1`；临时测试库已删除。
 - **下一步**：`M1-03`（登录切店和版本控制）前置 M1-02 与 M0-04 均已通过，按 Demo A 最短路径下一步做 M1-03。复验命令：
   `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-02`
+
+## 2026-12-21 18:44 (GMT+8) — M1-03 / 20261221-184407-m1-03
+
+- **任务与轮次**：`M1-03` 登录切店和版本控制 / `20261221-184407-m1-03` / 2026-12-21 18:44:07 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-04`、`M1-01`、`M1-02` 均为 passed；`infra/`、`.env`、`.env.test`、`cm_dev` 容器/卷与数据库未改动；开工时 `HEAD=d25778e` 工作树干净。
+- **状态**：`passed`
+- **基线**：`d25778e`（`main`）。
+- **实际修改**：
+  - `backend/app/iam/csrf.py`：`CsrfTokenService` 以派生 HMAC 密钥对当前刷新令牌生成 CSRF 令牌（HMAC-SHA256 十六进制），刷新令牌轮换时 CSRF 自动轮换；密钥至少 32 字节；`verify` 使用常量时间比较。
+  - `backend/app/iam/auth_service.py`：新增 `switch_tenant(session_id, user_id, tenant_id, current_session_version)`——事务行锁读取会话，核对活跃状态/用户/当前版本，验证目标店铺活跃成员，原子更新 `tenant_id`、`session_version + 1`，撤销该会话全部旧刷新令牌并签发新刷新令牌与新访问令牌；旧版本请求/旧令牌失败，不能覆盖新店。
+  - `backend/app/core/config.py`：新增 `auth_allowed_origins`（默认 `http://127.0.0.1:8080,http://localhost:8080`）、`auth_cookie_secure=True`、`auth_cookie_samesite=lax` 与 `allowed_origins()` 解析。
+  - `backend/app/api/errors.py`：统一错误信封 `{"error": {code, message, request_id, retryable}}`、`X-Request-ID`、401 `WWW-Authenticate: Bearer`、`Cache-Control: no-store`；请求校验错误映射 422 `VALIDATION_ERROR`。
+  - `backend/app/api/auth.py`：新增 `/api/v1/auth/login`、`/refresh`、`/switch`、`/logout`、`GET /session`。
+    - 登录：bcrypt 校验；多店账户未指定店铺返回 `requires_store_selection` 与店铺列表；单店自动选择；指定 `tenant_id` 校验活跃成员后创建会话并签发 JWT；刷新 Cookie `cm_refresh` 为 HttpOnly、Secure、SameSite=lax、Path=/api/v1/auth；CSRF Cookie `cm_csrf` 为 Secure、SameSite=lax、Path=/、非 HttpOnly；响应返回 access_token、csrf_token、session_version、active_tenant、stores。
+    - 刷新/切店/登出：校验 Origin/Referer 白名单与 CSRF（Cookie+请求头+对刷新令牌的 HMAC）；刷新/切店成功轮换刷新令牌与 CSRF；登出撤销会话并清理 Cookie；撤销/过期/重放返回 401 并清理失效 Cookie。
+    - 会话查询：Bearer 访问令牌经 `validate_access_token` 校验签名、会话状态、版本、用户/租户与成员角色，返回角色权限与当前店铺。
+  - `backend/app/main.py`：`create_app(settings=None)` 可注入 Settings；lifespan 构造 JWT/CSRF/AuthService，配置缺失时认证端点返回 503 `AUTH_NOT_CONFIGURED` 而 `/health/live` 等仍可用；请求 ID 中间件（透传合法 `X-Request-ID` 或生成新值）与认证路径 `Cache-Control: no-store`；挂载 auth 路由与错误处理器；既有 M0-01/M0-02 测试无需 JWT 密钥仍通过。
+  - `frontend/apps/consumer/src/services/authApi.ts`：认证 API 封装（login/refresh/switchTenant/logout/getSession，Bearer 与 X-CSRF-Token 请求头）。
+  - `frontend/apps/consumer/src/stores/auth.ts`：Pinia 认证 store（anonymous/selecting_store/authenticated），保存 user/stores/activeTenant/sessionVersion/accessToken/csrfToken；`login/refresh/switchTenant/logout/handleAuthError` 与 `beginRequest/commitIfCurrent`；切店/登出/刷新/撤权时递增 `epoch`，旧 epoch 响应与错误一律丢弃（`staleResponsesIgnored` 计数），撤权/登出/会话失效清空私有状态；切店前保存旧令牌快照，不把密码存入 store。
+  - `frontend/apps/consumer/src/stores/error.ts`：抽出 `toUiError`；`AuthPanel.vue` 提供登录表单、选店列表、当前店铺/会话版本、切店按钮与退出登录；`HomeView.vue` 集成面板；`styles.css` 补充样式。
+  - `scripts/verify.py`：新增 `fullstack` 验收 runner（pytest + 前端 Vitest JUnit + 类型检查 + 生产构建合并为一份报告）；新增 M1-03 映射（11 个单元文件 + 4 个集成文件，`backend_min_tests=110`，`frontend_min_tests=18`，总 `min_tests=134`）。
+  - `tests/unit/test_csrf.py`、`tests/integration/test_m1_03_auth_http.py`、`frontend/apps/consumer/tests/auth.spec.ts`。
+  - `.harness/state.json`、`.harness/progress.md`。
+- **环境/迁移影响**：未新增 Python/Node 依赖，无新数据库迁移（head 仍为 `0003_iam_auth_sessions_rbac`）；未修改 `infra/`、`.env` 或数据卷；`cm_dev` 业务库未迁移、未重置。
+- **验证**：
+  1. `D://conda3//envs//commercemind//python.exe scripts\doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-184407-m1-03/doctor.json`、`doctor.exit`。
+  2. `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-03 --run-id 20261221-184407-m1-03` → exit 0；**138/138 通过**（后端 pytest 118：99 单元 + 19 集成；前端 20：http-client 12 + consumer 8；类型检查与生产构建通过），耗时约 69.8s。证据：`.harness/runs/20261221-184407-m1-03/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`junit-http-client.xml`、`junit-consumer.xml`、`vitest-*.txt`、`typecheck-http-client.txt`、`build-consumer.txt`、`commands.log`。
+     - HTTP 集成（隔离 `cmh_local` 临时库 + FastAPI TestClient HTTPS 基址）：多店账户登录返回选店列表且不签发令牌；密码错误 401 统一错误信封含 request_id/X-Request-ID/Cache-Control；未知店铺 403；指定店铺登录返回 JWT 并设置 HttpOnly+Secure+SameSite=lax 刷新 Cookie 与 CSRF Cookie；`/session` 返回店铺/角色/权限；单店账户自动选择；刷新轮换刷新令牌/CSRF 并签发新访问令牌；旧刷新令牌重放返回 401 `REFRESH_TOKEN_REPLAY`，随后新访问令牌被 401 `ACCESS_TOKEN_REVOKED` 拒绝；缺失/错误 CSRF 或非白名单/缺失 Origin 均 403；登出需 CSRF，成功清理 Cookie 并使旧访问令牌与刷新令牌失效；切店从店铺 A(consumer, v1) 到店铺 B(operator, v2) 递增会话版本并更换令牌，旧访问令牌查询/切店均 401 且不能覆盖新店 B，旧刷新 Cookie 被拒且会话保持 B；成员被移除后旧访问令牌 401、刷新返回 403 `MEMBERSHIP_UNAVAILABLE` 并清 Cookie；缺少签名密钥时登录 503 `AUTH_NOT_CONFIGURED` 且 `/health/live` 仍 200。
+     - 前端 Vitest：多店登录选择流程、切店启动即失效旧 epoch 并丢弃旧店铺迟到响应、登出清空私有状态并丢弃迟到响应、撤权错误清理会话且旧 epoch 错误不能清理新店、刷新令牌在 epoch 内更新；验证 store 状态不包含明文密码。
+  3. 回归复验：`verify.py --task M1-02`（run `20261221-184531-m1-02-r2`）→ 104/104；`verify.py --task M0-04`（run `20261221-184618-m0-04-r2`）→ 20/20；M0-01/M0-02/M1-01/M1-02 的单元与集成测试均在 M1-03 的 118 项后端测试内重新执行并通过。
+  4. 测试临时库全部 `finally` 删除；`cmh_local-postgres-1` 已停止、卷保留；`cm_dev` 18 个常驻容器保持运行未改动。
+- **证据**：`.harness/runs/20261221-184407-m1-03/`、`.harness/runs/20261221-184531-m1-02-r2/`、`.harness/runs/20261221-184618-m0-04-r2/`；`backend/app/api/auth.py`、`backend/app/api/errors.py`、`backend/app/iam/csrf.py`、`backend/app/iam/auth_service.py`、`frontend/apps/consumer/src/stores/auth.ts`、`frontend/apps/consumer/src/components/AuthPanel.vue`、`tests/integration/test_m1_03_auth_http.py`、`frontend/apps/consumer/tests/auth.spec.ts`。
+- **遗留与风险 / 未执行项**：
+  - 未运行真实浏览器/端到端点击与真实 HTTPS 域名 Cookie；Cookie 属性、Origin/CSRF 与登录切店流程通过 FastAPI TestClient（HTTPS 基址）和前端 Vitest/jsdom 验证，真实浏览器流程由 M4-04 等后续任务验收。
+  - 未实现 SSE 聊天、业务资源（订单/购物车/会话）接口及真实订单归属（M4-04/M6-01）；前端“旧响应不可见”以认证 store 的 epoch 守卫与单测验证，后续私有业务 store 必须复用 `beginRequest/commitIfCurrent`。
+  - `platform_admin` 跨租户明细限时授权与审计、登录速率限制/账号锁定、密码重置/修改尚未实现。
+  - 迁移 `0003` 尚未应用到 `cm_dev` 的 `commercemind` 业务库；未重置任何数据库。
+  - `INF-01` 原有待验证项保留：Langfuse 真实 Trace 写入、Span 业务落库。
+  - 用户提供的 DeepSeek API Key 未写入任何文件/日志/状态；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
+- **环境/进程**：未启动/停止任何 `cm_dev` 容器；测试夹具启动并停止 `cmh_local-postgres-1`；临时测试库已删除。
+- **下一步**：`M1-04`（独立 Saver 迁移和连接池）前置 M1-02 已通过，按 Demo A 最短路径下一步做 M1-04。复验命令：
+  `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-03`

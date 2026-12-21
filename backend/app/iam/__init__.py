@@ -21,6 +21,7 @@ from .authorization import (
     is_own_resource,
     require_permission,
 )
+from .csrf import CsrfTokenService
 from .guard import TenantGuard
 from .passwords import (
     PasswordPolicyError,
@@ -67,6 +68,7 @@ __all__ = [
     "AuthError",
     "AuthService",
     "AuthenticatedSession",
+    "CsrfTokenService",
     "InvalidAccessTokenError",
     "InvalidCredentialsError",
     "InvalidRefreshTokenError",

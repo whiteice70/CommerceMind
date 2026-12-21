@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     access_token_ttl_sec: int = 900
     refresh_token_ttl_sec: int = 2_592_000
     bcrypt_rounds: int = 12
+    auth_allowed_origins: str = "http://127.0.0.1:8080,http://localhost:8080"
+    auth_cookie_secure: bool = True
+    auth_cookie_samesite: str = "lax"
 
     pg_host: str = "postgres"
     pg_port: int = 5432
@@ -72,6 +75,14 @@ class Settings(BaseSettings):
             host=self.pg_host,
             port=self.pg_port,
             database=self.postgres_db,
+        )
+
+    def allowed_origins(self) -> frozenset[str]:
+        """Trusted browser origins for cookie-authenticated auth endpoints."""
+        return frozenset(
+            part.strip().rstrip("/")
+            for part in self.auth_allowed_origins.split(",")
+            if part.strip()
         )
 
 

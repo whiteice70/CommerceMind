@@ -290,6 +290,112 @@ class AuthService:
             role=membership.role,
         )
 
+    async def switch_tenant(
+        self,
+        *,
+        session_id: UUID,
+        user_id: UUID,
+        tenant_id: UUID,
+        current_session_version: int,
+    ) -> IssuedTokens:
+        """Atomically switch the active store, bump version and rotate tokens.
+
+        The version check under a row lock prevents a stale in-flight request
+        from overwriting a newer store selection.
+        """
+        now = self._now()
+        async with self._session_factory() as session:
+            async with session.begin():
+                row = (
+                    await session.execute(
+                        text(
+                            "SELECT id, user_id, tenant_id, session_version, status, revoked_at "
+                            "FROM iam.auth_sessions WHERE id = :session_id FOR UPDATE"
+                        ),
+                        {"session_id": session_id},
+                    )
+                ).mappings().first()
+                if (
+                    row is None
+                    or row["status"] != "active"
+                    or row["revoked_at"] is not None
+                    or _as_uuid(row["user_id"]) != user_id
+                    or int(row["session_version"]) != current_session_version
+                ):
+                    raise AccessTokenRevokedError()
+
+                memberships = await _load_memberships(session, user_id)
+                membership = next(
+                    (
+                        item
+                        for item in memberships
+                        if item.tenant_id == tenant_id
+                        and item.user_id == user_id
+                        and item.user_status == "active"
+                        and item.tenant_status == "active"
+                    ),
+                    None,
+                )
+                if membership is None:
+                    raise MembershipUnavailableError()
+
+                new_version = current_session_version + 1
+                await session.execute(
+                    text(
+                        "UPDATE iam.auth_sessions SET tenant_id = :tenant_id, "
+                        "session_version = :new_version, updated_at = :now "
+                        "WHERE id = :session_id"
+                    ),
+                    {
+                        "tenant_id": tenant_id,
+                        "new_version": new_version,
+                        "now": now,
+                        "session_id": session_id,
+                    },
+                )
+                await session.execute(
+                    text(
+                        "UPDATE iam.refresh_tokens "
+                        "SET revoked_at = COALESCE(revoked_at, :now) "
+                        "WHERE session_id = :session_id"
+                    ),
+                    {"now": now, "session_id": session_id},
+                )
+                raw_refresh, refresh_hash = generate_refresh_token()
+                await session.execute(
+                    text(
+                        "INSERT INTO iam.refresh_tokens "
+                        "(token_hash, session_id, issued_at, expires_at) "
+                        "VALUES (:token_hash, :session_id, :issued_at, :expires_at)"
+                    ),
+                    {
+                        "token_hash": refresh_hash,
+                        "session_id": session_id,
+                        "issued_at": now,
+                        "expires_at": now
+                        + timedelta(seconds=self._refresh_ttl_seconds),
+                    },
+                )
+                access_token, _ = self._tokens.issue_access_token(
+                    user_id=user_id,
+                    tenant_id=tenant_id,
+                    session_id=session_id,
+                    session_version=new_version,
+                    role=membership.role,
+                    now=now,
+                )
+        return IssuedTokens(
+            access_token=access_token,
+            refresh_token=raw_refresh,
+            token_type="bearer",
+            expires_in=self._tokens.access_ttl_seconds,
+            session_id=session_id,
+            session_version=new_version,
+            user_id=user_id,
+            tenant_id=tenant_id,
+            role=membership.role,
+        )
+
     async def refresh(self, refresh_token: str) -> IssuedTokens:
         """Rotate a refresh token; replayed rotated tokens revoke the session."""
         try:

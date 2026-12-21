@@ -319,3 +319,48 @@
   - `cm_dev` 业务库未应用迁移 `0002`–`0004`；`INF-01` 原有待验证项保留（Langfuse 真实 Trace 写入、Span 业务落库）；用户 DeepSeek API Key 未落盘，`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
 - **下一步**：`M2-01`（商品库存、合成种子、有界 SQL）前置 M1-02 已通过，按 Demo A 最短路径下一步做 M2-01。复验命令：
   `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-06`
+
+
+## 2026-12-21 19:47 (GMT+8) — M2-01 / 20261221-194500-m2-01
+
+- **任务与轮次**：`M2-01` 商品库存、合成种子、有界 SQL / `20261221-194500-m2-01` / 2026-12-21 19:45:00 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-04`、`M1-01`、`M1-02`、`M1-03`、`M1-04`、`M1-06` 均为 passed；开工时 `HEAD=86c8b46` 工作树干净；`infra/`、`.env`、`.env.test`、`cm_dev` 容器/卷与数据库未改动。
+- **状态**：`passed`
+- **基线**：`86c8b46`（`main`）。
+- **实际修改**：
+  - `backend/migrations/versions/0005_catalog_products_inventory.py`：新增独立 `catalog` schema（不改动 `commerce` schema，保持 M0-02 的 Alembic 版本表断言）：
+    - `catalog.products`：`(tenant_id, sku_id)` 复合主键、`title`、`category`、`price_minor integer > 0`、`currency text`（大写三字母）、`memory_gb`、`attributes jsonb` 对象约束、`status`（active/inactive）、`version >= 1`、时间戳；SKU/标题/品类/币种/属性格式与范围约束；按租户的浏览与内存筛选索引。
+    - `catalog.inventory`：`(tenant_id, sku_id)` 主键、`stock_qty integer >= 0`、外键关联商品、更新时间。
+    - 两表 `ENABLE/FORCE ROW LEVEL SECURITY` + `tenant_id = iam.current_tenant_id()` 策略；`cm_app` 仅 `SELECT/INSERT/UPDATE`，无 DDL、无 DELETE。
+  - `backend/app/commerce/money.py`：`normalize_currency`（严格三字母大写）、`yuan_to_minor`（支持整数元、最多两位小数的字符串/精确 Decimal，拒绝 float/bool/负值/超过 2 位小数/非有限值/超上限，返回整数分）、`minor_to_yuan_text`；上限与数据库 `integer` 范围一致（2,000,000,000 分）。
+  - `backend/app/commerce/catalog.py`（及 `commerce/__init__.py` 导出）：
+    - `build_product_input`/`coerce_product_input`/`ProductInput`：字段校验与规范化（SKU/品类/标题/价格/币种/内存/属性 JSON 可序列化且非 NaN/库存/状态/未知字段拒绝）。
+    - `CatalogService.import_products`：事务内设置租户上下文并校验当前活跃会员，要求 `operator`/`tenant_admin` 角色（消费者/支持角色抛 `PRODUCT_IMPORT_FORBIDDEN`）；批量最多 500 行、批内重复 SKU 拒绝；按租户 SKU 加锁比较，相同记录计入 `unchanged` 且不改版本/不写更新；新增/内容或库存变化才写库并在变化时 `version + 1`；空批量返回零计数；同 SKU 在不同租户互不影响。
+    - `get_product`：租户/会员/显式 `tenant_id`+SKU 查询，返回商品与实时库存；异店/不存在统一 `PRODUCT_NOT_FOUND`。
+    - `require_purchasable_product`：校验 `quantity` 为正整数（≤1,000,000）；停用抛 `PRODUCT_UNAVAILABLE`，库存不足/零库存抛 `INSUFFICIENT_STOCK`，异店/不存在抛 `PRODUCT_NOT_FOUND`；只读校验，不扣减库存。
+    - `search_products`：有界查询——参数化 SQL、显式租户+active 前置、品类/最高价/最低内存硬过滤、默认仅库存>0、`ORDER BY price_minor, sku_id` 稳定排序、`LIMIT` 1–50 强校验、事务内 `SET LOCAL statement_timeout = '1000ms'`；合法空集返回 `[]`；非法过滤/limit/注入式品类均 `PRODUCT_INPUT_INVALID`。
+  - `backend/app/commerce/seed.py`：确定性 smoke 数据集定义与 `seed_smoke`：身份样例（甲乙两店，5 个用户：买家/第二买家/运营，5 条成员关系，本地合成口令仅用于种子且不打印）、设计第 9 节商品（甲店 P01 5499 元/16GB/库存 5、P02 5799/32GB/3、P03 6299/32GB/2；乙店 P01 3999/32GB/4，均按元字符串精确转分）；天然键查重 + `CatalogService.import_products` 幂等导入；要求 admin 超级用户连接。
+  - `scripts/seed.py`：`--dataset smoke`、可选 `--env-file`（只补未设置变量），从 `PG_ADMIN_*`/`PG_*`/`POSTGRES_DB` 构造连接，默认合成口令或 `CM_SEED_PASSWORD`，Windows 使用 SelectorEventLoop，输出脱敏 JSON 摘要；不支持的 dataset 返回 2；错误不回显密码/DSN。
+  - `scripts/verify.py`：新增 `M2-01` 映射（21 个测试文件，`min_tests=280`）。
+  - `tests/unit/test_catalog.py`（73 项）：元转分精确值/边界/拒绝 float/bool/科学计数/超精度/非有限值/超限/非法币种、币种与回写格式、商品输入全部非法分支、未知字段强制映射、smoke 数据集价格/规格/单位断言、稳定错误码。
+  - `tests/integration/test_m2_01_catalog.py`（5 项，隔离 `cmh_local` 临时业务库 Alembic head）：
+    1. 导入幂等（首次 2 新增、重复 2 unchanged 且版本保持 1）、同 SKU 异店独立成行、消费者导入被拒、重复 SKU/非法行原子拒绝、价格/库存变化仅更新 1 行并版本 +1、再次重复仍零增量。
+    2. 设计第 9 节价格落库为 `integer` 分（549900/579900/629900、CNY、版本 1）及库存行 5/3/2。
+    3. 有界查询：默认排除缺货/停用/异店、硬条件（价格/内存/品类）组合、合法空集、LIMIT 20/5/50 上限与非法 limit/过滤值拒绝、25 条额外数据下仍稳定排序和限条、异店 B 查询只见本店且直接 RLS 查询返回 0 行。
+    4. 无库存/库存不足/停用/异店商品拒绝（`INSUFFICIENT_STOCK`、`PRODUCT_UNAVAILABLE`、`PRODUCT_NOT_FOUND`），同店异用户可读，异店各自同 SKU 互不串数据，非法数量/SKU 拒绝。
+    5. `scripts/seed.py --dataset smoke` 子进程首次导入 2 店/5 用户/5 成员/4 商品；价格单位/库存/版本与 bcrypt 哈希验证；输出不含 admin/合成口令或哈希；第二次运行全部 0 新增/4 unchanged，行数/版本/密码哈希不变；不支持 dataset 返回非零。
+  - `.harness/state.json`、`.harness/progress.md`。
+- **环境/迁移影响**：未新增 Python/Node 依赖；`infra/`、`.env`、`.env.test`、`cm_dev` 容器/卷与数据库未改动；迁移 `0002`–`0005` 仅在隔离测试临时库执行，`cm_dev` 业务库未迁移、未运行 seed；未输出或落盘任何真实密钥（smoke 数据集仅含合成本地样例口令）。
+- **验证**：
+  1. `D://conda3//envs//commercemind//python.exe scripts\doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-194500-m2-01/doctor.json`、`doctor.exit`。
+  2. `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M2-01 --run-id 20261221-194500-m2-01` → exit 0；**289/289 通过**（250 单元 + 39 集成；0 跳过；约 106s）。证据：`.harness/runs/20261221-194500-m2-01/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`。
+  3. 临时业务库均 `finally` 删除；`cmh_local` 已停止、卷保留；`cm_dev` 18 个常驻容器保持运行未改动。
+- **证据**：`.harness/runs/20261221-194500-m2-01/`；`backend/app/commerce/`、`backend/migrations/versions/0005_catalog_products_inventory.py`、`scripts/seed.py`、`tests/unit/test_catalog.py`、`tests/integration/test_m2_01_catalog.py`。
+- **遗留与风险 / 未执行项**：
+  - 未实现 HTTP/商家端商品与库存接口（M5-01）、商家端 UI；未接入 ES/Milvus/Neo4j 检索、RRF 与缓存版本（M3/M2-04）。
+  - 未实现 Outbox/库存变更事件（M2-02/M2-03）；`require_purchasable_product` 仅为可售校验，不扣减/预留库存；并发库存竞争、购物车与订单由 M6-01/M6-02 验收。
+  - `scripts/seed.py` 需要已迁移数据库与超级用户管理员连接；其 smoke 身份仅用于本地合成演示，默认合成口令在源码中仅作本地样例、不会打印，不得作为真实环境凭证；seed 本次仅加入身份与商品，不含订单（M6 起）。
+  - `commerce` schema 仍仅含 Alembic 版本表；`catalog` 为独立业务 schema；`cm_dev` 业务库仍未应用迁移 `0002`–`0005`。
+  - `INF-01` 原有待验证项保留（Langfuse 真实 Trace 写入、Span 业务落库）；用户 DeepSeek API Key 未落盘，`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
+- **下一步**：`M4-07`（单图规则导购与字段补丁）前置 M1-06、M2-01 已满足，按 Demo A 最短路径下一步做 M4-07。复验命令：
+  `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M2-01`

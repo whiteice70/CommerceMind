@@ -644,14 +644,61 @@
       "next": "M2-01（商品库存、合成种子、有界 SQL）前置 M1-02 已满足，按 Demo A 最短路径下一步 M2-01；M4-07 主图随后接入 TurnService/AuthorizedGraph。"
     },
     "M2-01": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261221-194500-m2-01",
+      "base_revision": "86c8b46",
+      "changed_paths": [
+        "backend/app/commerce/__init__.py",
+        "backend/app/commerce/money.py",
+        "backend/app/commerce/catalog.py",
+        "backend/app/commerce/seed.py",
+        "backend/migrations/versions/0005_catalog_products_inventory.py",
+        "scripts/seed.py",
+        "scripts/verify.py",
+        "tests/unit/test_catalog.py",
+        "tests/integration/test_m2_01_catalog.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D://conda3//envs//commercemind//python.exe scripts//doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261221-194500-m2-01/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m2_01",
+          "command": "D://conda3//envs//commercemind//python.exe scripts//verify.py --task M2-01 --run-id 20261221-194500-m2-01",
+          "exit_code": 0,
+          "passed": 289,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261221-194500-m2-01/report.md",
+          "mode": "unit+integration"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261221-194500-m2-01/report.md",
+        ".harness/runs/20261221-194500-m2-01/report.json",
+        ".harness/runs/20261221-194500-m2-01/junit.xml",
+        ".harness/runs/20261221-194500-m2-01/pytest-output.txt",
+        ".harness/runs/20261221-194500-m2-01/commands.log",
+        ".harness/runs/20261221-194500-m2-01/doctor.json",
+        "backend/app/commerce/catalog.py",
+        "backend/app/commerce/money.py",
+        "backend/app/commerce/seed.py",
+        "backend/migrations/versions/0005_catalog_products_inventory.py",
+        "scripts/seed.py",
+        "tests/unit/test_catalog.py",
+        "tests/integration/test_m2_01_catalog.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M1-02"
+      "next": "M4-07（单图规则导购与字段补丁）前置 M1-06、M2-01 已满足，按 Demo A 最短路径下一步 M4-07；完整 P0 仍需补 M2-02/M2-03/M2-04 等。"
     },
     "M4-07": {
       "status": "pending",

@@ -1,0 +1,598 @@
+"""Tenant-scoped product catalog, inventory and bounded SQL queries.
+
+Products are owned by one tenant; RLS enforces tenant isolation in PostgreSQL
+and every statement also binds ``tenant_id`` and ``user_id`` explicitly.
+Queries are parameterized, hard-filtered, always carry a bounded ``LIMIT``
+(max 50) and a short local ``statement_timeout``.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.commerce.money import MoneyFormatError, normalize_currency
+from app.iam.tenant import TenantContext, apply_tenant_context
+
+MAX_IMPORT_ROWS = 500
+MAX_SEARCH_LIMIT = 50
+MAX_PRICE_MINOR = 2_000_000_000
+MAX_STOCK_QTY = 1_000_000
+MAX_MEMORY_GB = 1_000_000
+MAX_ATTRIBUTES_BYTES = 20_000
+MAX_QUANTITY = 1_000_000
+IMPORT_ROLES = frozenset({"operator", "tenant_admin"})
+
+_SKU_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_CATEGORY_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
+
+
+class CatalogError(Exception):
+    """Catalog failure with a stable code and HTTP status hint."""
+
+    code = "CATALOG_ERROR"
+    http_status = 400
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        code: str | None = None,
+        http_status: int | None = None,
+    ) -> None:
+        if code is not None:
+            self.code = code
+        if http_status is not None:
+            self.http_status = http_status
+        super().__init__(message or self.code)
+
+
+class ProductInputError(CatalogError):
+    code = "PRODUCT_INPUT_INVALID"
+    http_status = 422
+
+
+class CatalogAccessDeniedError(CatalogError):
+    code = "MEMBERSHIP_UNAVAILABLE"
+    http_status = 403
+
+
+class ProductImportForbiddenError(CatalogAccessDeniedError):
+    code = "PRODUCT_IMPORT_FORBIDDEN"
+
+
+class ProductNotFoundError(CatalogError):
+    code = "PRODUCT_NOT_FOUND"
+    http_status = 404
+
+
+class ProductUnavailableError(CatalogError):
+    code = "PRODUCT_UNAVAILABLE"
+    http_status = 409
+
+
+class InsufficientStockError(CatalogError):
+    code = "INSUFFICIENT_STOCK"
+    http_status = 409
+
+
+@dataclass(frozen=True)
+class ProductInput:
+    sku_id: str
+    title: str
+    category: str
+    price_minor: int
+    currency: str
+    memory_gb: int | None
+    attributes: dict[str, Any]
+    stock_qty: int
+    status: str
+
+
+@dataclass(frozen=True)
+class ProductRecord:
+    tenant_id: UUID
+    sku_id: str
+    title: str
+    category: str
+    price_minor: int
+    currency: str
+    memory_gb: int | None
+    attributes: dict[str, Any]
+    status: str
+    version: int
+    stock_qty: int
+    in_stock: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class ImportResult:
+    inserted: int
+    updated: int
+    unchanged: int
+    total_rows: int
+    sku_ids: tuple[str, ...]
+
+
+def _require_int(
+    value: Any,
+    field: str,
+    *,
+    minimum: int,
+    maximum: int,
+) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ProductInputError(f"{field} must be an integer")
+    if value < minimum or value > maximum:
+        raise ProductInputError(f"{field} is out of range")
+    return value
+
+
+def _normalize_sku_id(value: Any) -> str:
+    if not isinstance(value, str) or not _SKU_PATTERN.fullmatch(value):
+        raise ProductInputError("sku_id is invalid")
+    return value
+
+
+def _normalize_category(value: Any) -> str:
+    if not isinstance(value, str) or not _CATEGORY_PATTERN.fullmatch(value):
+        raise ProductInputError("category is invalid")
+    return value
+
+
+def _normalize_attributes(value: Any) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ProductInputError("attributes must be an object")
+    try:
+        serialized = json.dumps(dict(value), ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        raise ProductInputError("attributes must be JSON serializable") from None
+    if len(serialized.encode("utf-8")) > MAX_ATTRIBUTES_BYTES:
+        raise ProductInputError("attributes are too large")
+    decoded = json.loads(serialized)
+    if not isinstance(decoded, dict):
+        raise ProductInputError("attributes must be an object")
+    return decoded
+
+
+def build_product_input(
+    *,
+    sku_id: Any,
+    title: Any,
+    category: Any,
+    price_minor: Any,
+    currency: Any = "CNY",
+    memory_gb: Any = None,
+    attributes: Any = None,
+    stock_qty: Any = 0,
+    status: Any = "active",
+) -> ProductInput:
+    """Validate and normalize one product/import row."""
+    sku = _normalize_sku_id(sku_id)
+    if not isinstance(title, str):
+        raise ProductInputError("title must be a string")
+    title = title.strip()
+    if not title or len(title) > 200 or "\x00" in title:
+        raise ProductInputError("title is invalid")
+    category = _normalize_category(category)
+    price = _require_int(
+        price_minor, "price_minor", minimum=1, maximum=MAX_PRICE_MINOR
+    )
+    try:
+        currency = normalize_currency(currency)
+    except MoneyFormatError as exc:
+        raise ProductInputError(str(exc)) from None
+    memory = (
+        None
+        if memory_gb is None
+        else _require_int(memory_gb, "memory_gb", minimum=0, maximum=MAX_MEMORY_GB)
+    )
+    attributes_dict = _normalize_attributes(attributes)
+    stock = _require_int(stock_qty, "stock_qty", minimum=0, maximum=MAX_STOCK_QTY)
+    if status not in ("active", "inactive"):
+        raise ProductInputError("status must be active or inactive")
+    return ProductInput(
+        sku_id=sku,
+        title=title,
+        category=category,
+        price_minor=price,
+        currency=currency,
+        memory_gb=memory,
+        attributes=attributes_dict,
+        stock_qty=stock,
+        status=status,
+    )
+
+
+_INPUT_FIELDS = frozenset(
+    {
+        "sku_id",
+        "title",
+        "category",
+        "price_minor",
+        "currency",
+        "memory_gb",
+        "attributes",
+        "stock_qty",
+        "status",
+    }
+)
+
+
+def coerce_product_input(row: ProductInput | Mapping[str, Any]) -> ProductInput:
+    if isinstance(row, ProductInput):
+        return row
+    if isinstance(row, Mapping):
+        unknown = set(row.keys()) - _INPUT_FIELDS
+        if unknown:
+            raise ProductInputError("product input contains unexpected fields")
+        return build_product_input(**dict(row))
+    raise ProductInputError("product input must be a ProductInput or mapping")
+
+
+def _decode_json(value: Any) -> Any:
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
+class CatalogService:
+    """Product/inventory import and tenant-scoped bounded reads."""
+
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+        self._session_factory = session_factory
+
+    @staticmethod
+    def _require_actor(context: TenantContext) -> tuple[UUID, UUID]:
+        if not isinstance(context, TenantContext):
+            raise CatalogAccessDeniedError(
+                "tenant context is required", code="USER_CONTEXT_REQUIRED"
+            )
+        if not isinstance(context.tenant_id, UUID):
+            raise CatalogAccessDeniedError(
+                "tenant context is invalid", code="USER_CONTEXT_REQUIRED"
+            )
+        if context.user_id is None or not isinstance(context.user_id, UUID):
+            raise CatalogAccessDeniedError(
+                "user context is required", code="USER_CONTEXT_REQUIRED"
+            )
+        return context.tenant_id, context.user_id
+
+    @asynccontextmanager
+    async def _tenant_tx(self, context: TenantContext):
+        async with self._session_factory() as session:
+            async with session.begin():
+                await apply_tenant_context(session, context)
+                yield session
+
+    async def _require_membership(
+        self,
+        session: AsyncSession,
+        tenant_id: UUID,
+        user_id: UUID,
+        *,
+        roles: frozenset[str] | None = None,
+    ) -> str:
+        role = (
+            await session.execute(
+                text(
+                    "SELECT m.role FROM iam.memberships m "
+                    "JOIN iam.tenants t ON t.id = m.tenant_id AND t.status = 'active' "
+                    "JOIN iam.users u ON u.id = m.user_id AND u.status = 'active' "
+                    "WHERE m.tenant_id = :tenant_id AND m.user_id = :user_id"
+                ),
+                {"tenant_id": tenant_id, "user_id": user_id},
+            )
+        ).scalar_one_or_none()
+        if role is None:
+            raise CatalogAccessDeniedError(
+                "active membership is required for this tenant"
+            )
+        if roles is not None and role not in roles:
+            raise ProductImportForbiddenError(
+                "operator or tenant_admin role is required for product import"
+            )
+        return str(role)
+
+    async def import_products(
+        self,
+        context: TenantContext,
+        rows: Sequence[ProductInput | Mapping[str, Any]],
+    ) -> ImportResult:
+        """Insert/update tenant products atomically; identical re-import is a no-op."""
+        tenant_id, user_id = self._require_actor(context)
+        if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
+            raise ProductInputError("rows must be a sequence of products")
+        if len(rows) > MAX_IMPORT_ROWS:
+            raise ProductInputError(
+                f"import batch exceeds the maximum of {MAX_IMPORT_ROWS} rows"
+            )
+        normalized = [coerce_product_input(row) for row in rows]
+        seen: set[str] = set()
+        for row in normalized:
+            if row.sku_id in seen:
+                raise ProductInputError("duplicate sku_id within the import batch")
+            seen.add(row.sku_id)
+        if not normalized:
+            return ImportResult(0, 0, 0, 0, ())
+
+        inserted = 0
+        updated = 0
+        unchanged = 0
+        async with self._tenant_tx(context) as session:
+            await self._require_membership(
+                session, tenant_id, user_id, roles=IMPORT_ROLES
+            )
+            for row in normalized:
+                attributes_json = json.dumps(row.attributes, ensure_ascii=False)
+                existing = (
+                    await session.execute(
+                        text(
+                            "SELECT title, category, price_minor, currency, memory_gb, "
+                            "attributes, status, version FROM catalog.products "
+                            "WHERE tenant_id = :tenant_id AND sku_id = :sku_id "
+                            "FOR UPDATE"
+                        ),
+                        {"tenant_id": tenant_id, "sku_id": row.sku_id},
+                    )
+                ).mappings().first()
+
+                if existing is None:
+                    inserted_row = (
+                        await session.execute(
+                            text(
+                                "INSERT INTO catalog.products "
+                                "(tenant_id, sku_id, title, category, price_minor, currency, "
+                                "memory_gb, attributes, status, version) "
+                                "VALUES (:tenant_id, :sku_id, :title, :category, "
+                                ":price_minor, :currency, :memory_gb, "
+                                "CAST(:attributes AS jsonb), :status, 1) "
+                                "ON CONFLICT (tenant_id, sku_id) DO NOTHING "
+                                "RETURNING sku_id"
+                            ),
+                            {
+                                "tenant_id": tenant_id,
+                                "sku_id": row.sku_id,
+                                "title": row.title,
+                                "category": row.category,
+                                "price_minor": row.price_minor,
+                                "currency": row.currency,
+                                "memory_gb": row.memory_gb,
+                                "attributes": attributes_json,
+                                "status": row.status,
+                            },
+                        )
+                    ).first()
+                    if inserted_row is not None:
+                        await session.execute(
+                            text(
+                                "INSERT INTO catalog.inventory "
+                                "(tenant_id, sku_id, stock_qty) "
+                                "VALUES (:tenant_id, :sku_id, :stock_qty) "
+                                "ON CONFLICT (tenant_id, sku_id) DO UPDATE SET "
+                                "stock_qty = EXCLUDED.stock_qty, updated_at = now()"
+                            ),
+                            {
+                                "tenant_id": tenant_id,
+                                "sku_id": row.sku_id,
+                                "stock_qty": row.stock_qty,
+                            },
+                        )
+                        inserted += 1
+                        continue
+                    existing = (
+                        await session.execute(
+                            text(
+                                "SELECT title, category, price_minor, currency, memory_gb, "
+                                "attributes, status, version FROM catalog.products "
+                                "WHERE tenant_id = :tenant_id AND sku_id = :sku_id "
+                                "FOR UPDATE"
+                            ),
+                            {"tenant_id": tenant_id, "sku_id": row.sku_id},
+                        )
+                    ).mappings().one()
+
+                inventory = (
+                    await session.execute(
+                        text(
+                            "SELECT stock_qty FROM catalog.inventory "
+                            "WHERE tenant_id = :tenant_id AND sku_id = :sku_id "
+                            "FOR UPDATE"
+                        ),
+                        {"tenant_id": tenant_id, "sku_id": row.sku_id},
+                    )
+                ).mappings().first()
+                existing_stock = int(inventory["stock_qty"]) if inventory else 0
+                existing_attributes = _decode_json(existing["attributes"])
+                same = (
+                    existing["title"] == row.title
+                    and existing["category"] == row.category
+                    and int(existing["price_minor"]) == row.price_minor
+                    and existing["currency"] == row.currency
+                    and existing["memory_gb"] == row.memory_gb
+                    and existing_attributes == row.attributes
+                    and existing["status"] == row.status
+                    and existing_stock == row.stock_qty
+                    and inventory is not None
+                )
+                if same:
+                    unchanged += 1
+                    continue
+
+                await session.execute(
+                    text(
+                        "UPDATE catalog.products SET title = :title, "
+                        "category = :category, price_minor = :price_minor, "
+                        "currency = :currency, memory_gb = :memory_gb, "
+                        "attributes = CAST(:attributes AS jsonb), status = :status, "
+                        "version = version + 1, updated_at = now() "
+                        "WHERE tenant_id = :tenant_id AND sku_id = :sku_id"
+                    ),
+                    {
+                        "tenant_id": tenant_id,
+                        "sku_id": row.sku_id,
+                        "title": row.title,
+                        "category": row.category,
+                        "price_minor": row.price_minor,
+                        "currency": row.currency,
+                        "memory_gb": row.memory_gb,
+                        "attributes": attributes_json,
+                        "status": row.status,
+                    },
+                )
+                await session.execute(
+                    text(
+                        "INSERT INTO catalog.inventory (tenant_id, sku_id, stock_qty) "
+                        "VALUES (:tenant_id, :sku_id, :stock_qty) "
+                        "ON CONFLICT (tenant_id, sku_id) DO UPDATE SET "
+                        "stock_qty = EXCLUDED.stock_qty, updated_at = now()"
+                    ),
+                    {
+                        "tenant_id": tenant_id,
+                        "sku_id": row.sku_id,
+                        "stock_qty": row.stock_qty,
+                    },
+                )
+                updated += 1
+
+        return ImportResult(
+            inserted=inserted,
+            updated=updated,
+            unchanged=unchanged,
+            total_rows=len(normalized),
+            sku_ids=tuple(row.sku_id for row in normalized),
+        )
+
+    async def get_product(
+        self, context: TenantContext, sku_id: str
+    ) -> ProductRecord:
+        tenant_id, user_id = self._require_actor(context)
+        sku = _normalize_sku_id(sku_id)
+        async with self._tenant_tx(context) as session:
+            await self._require_membership(session, tenant_id, user_id)
+            row = (
+                await session.execute(
+                    text(
+                        "SELECT p.tenant_id, p.sku_id, p.title, p.category, "
+                        "p.price_minor, p.currency, p.memory_gb, p.attributes, "
+                        "p.status, p.version, COALESCE(i.stock_qty, 0) AS stock_qty, "
+                        "p.created_at, p.updated_at "
+                        "FROM catalog.products p "
+                        "LEFT JOIN catalog.inventory i "
+                        "ON i.tenant_id = p.tenant_id AND i.sku_id = p.sku_id "
+                        "WHERE p.tenant_id = :tenant_id AND p.sku_id = :sku_id"
+                    ),
+                    {"tenant_id": tenant_id, "sku_id": sku},
+                )
+            ).mappings().first()
+        if row is None:
+            raise ProductNotFoundError("product was not found")
+        return self._product_record(row)
+
+    async def require_purchasable_product(
+        self,
+        context: TenantContext,
+        sku_id: str,
+        *,
+        quantity: int = 1,
+    ) -> ProductRecord:
+        qty = _require_int(quantity, "quantity", minimum=1, maximum=MAX_QUANTITY)
+        product = await self.get_product(context, sku_id)
+        if product.status != "active":
+            raise ProductUnavailableError("product is not available for purchase")
+        if product.stock_qty < qty:
+            raise InsufficientStockError(
+                "requested quantity exceeds available stock"
+            )
+        return product
+
+    async def search_products(
+        self,
+        context: TenantContext,
+        *,
+        category: str | None = None,
+        max_price_minor: int | None = None,
+        memory_min_gb: int | None = None,
+        in_stock_only: bool = True,
+        limit: int = 20,
+    ) -> list[ProductRecord]:
+        """Bounded parameterized catalog lookup (hard filters + LIMIT <= 50)."""
+        tenant_id, user_id = self._require_actor(context)
+        if category is not None:
+            category = _normalize_category(category)
+        if max_price_minor is not None:
+            max_price_minor = _require_int(
+                max_price_minor, "max_price_minor", minimum=0, maximum=MAX_PRICE_MINOR
+            )
+        if memory_min_gb is not None:
+            memory_min_gb = _require_int(
+                memory_min_gb, "memory_min_gb", minimum=0, maximum=MAX_MEMORY_GB
+            )
+        if not isinstance(in_stock_only, bool):
+            raise ProductInputError("in_stock_only must be a boolean")
+        limit = _require_int(limit, "limit", minimum=1, maximum=MAX_SEARCH_LIMIT)
+
+        where = ["p.tenant_id = :tenant_id", "p.status = 'active'"]
+        params: dict[str, Any] = {"tenant_id": tenant_id, "limit": limit}
+        if category is not None:
+            where.append("p.category = :category")
+            params["category"] = category
+        if max_price_minor is not None:
+            where.append("p.price_minor <= :max_price_minor")
+            params["max_price_minor"] = max_price_minor
+        if memory_min_gb is not None:
+            where.append("p.memory_gb IS NOT NULL AND p.memory_gb >= :memory_min_gb")
+            params["memory_min_gb"] = memory_min_gb
+        if in_stock_only:
+            where.append("COALESCE(i.stock_qty, 0) > 0")
+        statement = (
+            "SELECT p.tenant_id, p.sku_id, p.title, p.category, p.price_minor, "
+            "p.currency, p.memory_gb, p.attributes, p.status, p.version, "
+            "COALESCE(i.stock_qty, 0) AS stock_qty, p.created_at, p.updated_at "
+            "FROM catalog.products p "
+            "LEFT JOIN catalog.inventory i "
+            "ON i.tenant_id = p.tenant_id AND i.sku_id = p.sku_id "
+            "WHERE " + " AND ".join(where) + " "
+            "ORDER BY p.price_minor ASC, p.sku_id ASC LIMIT :limit"
+        )
+        async with self._tenant_tx(context) as session:
+            await self._require_membership(session, tenant_id, user_id)
+            await session.execute(text("SET LOCAL statement_timeout = '1000ms'"))
+            rows = (
+                await session.execute(text(statement), params)
+            ).mappings().all()
+        return [self._product_record(row) for row in rows]
+
+    @staticmethod
+    def _product_record(row: Mapping[str, Any]) -> ProductRecord:
+        attributes = _decode_json(row["attributes"])
+        stock_qty = int(row["stock_qty"])
+        status = row["status"]
+        return ProductRecord(
+            tenant_id=row["tenant_id"],
+            sku_id=row["sku_id"],
+            title=row["title"],
+            category=row["category"],
+            price_minor=int(row["price_minor"]),
+            currency=row["currency"],
+            memory_gb=row["memory_gb"],
+            attributes=attributes if isinstance(attributes, dict) else {},
+            status=status,
+            version=int(row["version"]),
+            stock_qty=stock_qty,
+            in_stock=status == "active" and stock_qty > 0,
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )

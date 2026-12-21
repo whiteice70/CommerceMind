@@ -3,6 +3,8 @@ import { normalizeApiError } from "@commercemind/http-client";
 import { ref } from "vue";
 
 import AuthPanel from "../components/AuthPanel.vue";
+import ChatPanel from "../components/ChatPanel.vue";
+import { useAuthStore } from "../stores/auth";
 import {
   SIMULATED_REQUEST_ID,
   demoClient,
@@ -10,6 +12,7 @@ import {
 import { useErrorStore } from "../stores/error";
 
 const errorStore = useErrorStore();
+const auth = useAuthStore();
 const loading = ref(false);
 
 async function simulateApiFailure() {
@@ -30,12 +33,13 @@ async function simulateApiFailure() {
     <p class="eyebrow">Demo A · 消费者入口</p>
     <h1>先看懂，再下单。</h1>
     <p class="lead">
-      双店导购、真实价格核验与会话恢复将从这里开始。当前轮次先打通共享
-      HTTP 客户端与错误可追溯链路。
+      双店导购、真实价格核验与会话恢复。登录后即可开始对话，切换店铺会清空本标签页的旧会话引用。
     </p>
   </section>
 
   <AuthPanel />
+
+  <ChatPanel v-if="auth.isAuthenticated" />
 
   <section class="grid" aria-label="后续能力">
     <article class="feature-card">

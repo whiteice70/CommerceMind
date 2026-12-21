@@ -305,6 +305,66 @@ TASK_SPECS: dict[str, dict] = {
             "未接入真实 LLM/Embedding/ES/Milvus/Neo4j/知识库、HTTP/SSE 与前端交互（M4-01/M4-04/M3/M5）；商品目录无硬盘规格数据时明确不确认硬盘条件且不展示可能不符商品；工具调用循环与多轮模型路径不在本任务范围",
         ],
     },
+    "M4-04": {
+        "title": "消费者 SSE、卡片、历史快照",
+        "runner": "fullstack",
+        "mode": "unit+integration+browser",
+        "mode_desc": "pytest 单元/集成 + 隔离 PostgreSQL 真实 POST SSE + headless Chromium 浏览器端到端 + 前端 Vitest/类型检查/生产构建",
+        "min_tests": 370,
+        "backend_min_tests": 325,
+        "frontend_min_tests": 48,
+        "backend_timeout_seconds": 700,
+        "tests": [
+            "tests/unit/test_health.py",
+            "tests/unit/test_doctor.py",
+            "tests/unit/test_verify_contract.py",
+            "tests/unit/test_db_config.py",
+            "tests/unit/test_readiness.py",
+            "tests/unit/test_tenant_context.py",
+            "tests/unit/test_passwords.py",
+            "tests/unit/test_tokens.py",
+            "tests/unit/test_rbac.py",
+            "tests/unit/test_authorization.py",
+            "tests/unit/test_csrf.py",
+            "tests/unit/test_checkpoint_config.py",
+            "tests/unit/test_turns.py",
+            "tests/unit/test_catalog.py",
+            "tests/unit/test_guide_rules.py",
+            "tests/unit/test_chat_stream.py",
+            "tests/integration/test_m0_02_database.py",
+            "tests/integration/test_m1_01_tenants_rls.py",
+            "tests/integration/test_m1_02_auth_rotation.py",
+            "tests/integration/test_m1_03_auth_http.py",
+            "tests/integration/test_m1_04_checkpoint_saver.py",
+            "tests/integration/test_m1_06_turns.py",
+            "tests/integration/test_m2_01_catalog.py",
+            "tests/integration/test_m4_07_guide_graph.py",
+            "tests/integration/test_m4_04_chat_sse.py",
+            "tests/e2e/test_m4_04_browser.py",
+        ],
+        "env": {"CMH_TEST_STACK": "1"},
+        "test_packages": [
+            {
+                "package": "@commercemind/http-client",
+                "min_tests": 12,
+                "junit": "junit-http-client.xml",
+                "output": "vitest-http-client.txt",
+            },
+            {
+                "package": "@commercemind/consumer",
+                "min_tests": 36,
+                "junit": "junit-consumer.xml",
+                "output": "vitest-consumer.txt",
+            },
+        ],
+        "typecheck_packages": ["@commercemind/http-client"],
+        "build_package": "@commercemind/consumer",
+        "build_artifact": "frontend/apps/consumer/dist/index.html",
+        "boundaries": [
+            "真实执行：pytest 单元/集成 + 隔离 cmh_local PostgreSQL 临时业务库/检查点库（真实 AsyncPostgresSaver、TurnService、规则图）与真实 POST SSE 帧；无头 Chromium 经 Vite 代理访问本地 uvicorn，完成设计第 9 节步骤 1–3、API 重启后浏览器刷新与历史快照、切店清空私有状态并拒绝旧会话、半截 products 事件不更新引用且从运行/历史快照恢复一次、丢失响应后刷新按原 client_message_id 重发返回 200 JSON 快照、双标签页各自按已渲染批次解析“第二款”、异店批次不可见、缺批次澄清与越界指代拒绝",
+            "浏览器端为 Windows 本机无头 Chromium + Vite 开发代理 + HTTP 本地回路（测试配置关闭 Secure Cookie），未验证 HTTPS/Nginx 无缓冲部署、真实设备/多浏览器、外网或 SSE 长连接压测；actions 卡片、订单、政策 FAQ/检索与真实模型路径分别由 M6/M3/M5/M4-01 验收",
+        ],
+    },
 }
 
 FAULT_SPECS: dict[str, dict] = {
@@ -347,6 +407,21 @@ FAULT_SPECS: dict[str, dict] = {
         "boundaries": [
             "真实执行隔离 cmh_local PostgreSQL 临时库与临时检查点库：正常基线、注入缺失上下文/跨店成员写入/跨店线程访问、恢复后双店读取复验并落库安全事件",
             "F17 的事务、成员与 Saver 线程隔离已覆盖；模型、缓存与检索候选层 F17 由后续任务扩展验证",
+        ],
+    },
+    "F14a": {
+        "title": "F14a SSE 断流、刷新和重发：原消息号取状态与快照",
+        "tests": [
+            "tests/integration/test_m4_04_chat_sse.py::test_f14a_stream_disconnect_running_202_and_same_id_replay",
+            "tests/e2e/test_m4_04_browser.py::test_browser_half_products_packet_recovers_full_snapshot_once_and_rejects_overflow",
+            "tests/e2e/test_m4_04_browser.py::test_browser_lost_response_resends_same_message_id_after_refresh",
+        ],
+        "min_tests": 3,
+        "mode": "integration+browser+fault",
+        "env": {"CMH_TEST_STACK": "1"},
+        "boundaries": [
+            "真实执行隔离 cmh_local PostgreSQL 临时库/检查点库与真实 SSE：客户端在慢图执行中断开 StreamingResponse 后后台任务继续，原消息号重发返回 202（运行中）与完成后 200 JSON 稳定快照，仅一份完成回复与批次；无头 Chromium 中断响应体到半个 products 事件后按 run_id 恢复完整快照并只渲染一次；首个响应完全丢失后刷新按原 client_message_id 重发得到 200 JSON，不重复执行",
+            "F14a 仅覆盖消费者聊天 SSE 与本标签页恢复；F14b 售后/动作卡片断流重发与未知执行结果由 M6-02 验收；不替代 HTTPS/Nginx 真实网络设备或长时间压测",
         ],
     },
 }
@@ -696,6 +771,7 @@ def run_fullstack_task(task_id: str, spec: dict, run_dir: Path) -> dict:
         spec["tests"],
         run_dir=run_dir,
         min_tests=int(spec.get("backend_min_tests", 1)),
+        timeout_seconds=int(spec.get("backend_timeout_seconds", 300)),
         extra_env=spec.get("env"),
     )
     frontend = run_frontend_task(task_id, spec, run_dir)

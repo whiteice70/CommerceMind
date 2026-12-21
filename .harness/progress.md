@@ -402,3 +402,49 @@
   - `cm_dev` 业务库仍未应用迁移 `0002`–`0005`；`INF-01` 原有待验证项保留（Langfuse 真实 Trace 写入、Span 业务落库）；用户 DeepSeek API Key 未落盘，`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
 - **下一步**：`M4-04`（消费者 SSE、卡片、历史快照）前置 M4-07、M1-03 已满足，按 Demo A 最短路径下一步做 M4-04。复验命令：
   `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M4-07`
+
+
+## 2026-12-21 21:00 (GMT+8) — M4-04 / 20261221-205530-m4-04
+
+- **任务与轮次**：`M4-04` 消费者 SSE、卡片、历史快照 / `20261221-205530-m4-04` / 2026-12-21 20:55:30 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-04`、`M1-01`、`M1-02`、`M1-03`、`M1-04`、`M1-06`、`M2-01`、`M4-07` 均为 passed；开工时 `HEAD=9fb6d97` 工作树干净；未改动 `infra/`、`.env`、`.env.test`、数据卷或 `cm_dev` 数据库/容器。
+- **状态**：`passed`（Demo A 最短路径至 M4-04 完成）
+- **基线**：`9fb6d97`（`main`）。
+- **实际修改**：
+  - **后端 API / 运行时**：
+    - `backend/app/api/chat.py`：新增 `/api/v1/conversations`（201，返回 conversation_id/created_at，不暴露 thread_id）、`GET /api/v1/conversations/{id}/messages`（按 seq 分页，返回已提交助手快照，`historical=true`，仅本人/本店可见）、`POST /api/v1/chat/stream`、`GET /api/v1/runs/{id}`；请求体 `extra=forbid` 禁止 thread_id/tenant_id 等客户端字段；统一 Bearer 鉴权、404 隐藏越权会话/run、422 校验、409 冲突、503 未配置聊天（`CHAT_NOT_CONFIGURED`）、错误信封含 request_id 且不回显内部异常；聊天 JSON 与 SSE 均 `Cache-Control: no-store`，SSE 增加 `X-Accel-Buffering: no`、`Connection: keep-alive`。
+    - `backend/app/services/chat_stream.py`：`ChatTurnStream`/`ChatStreamManager`。T1 受理后在独立 asyncio 任务中执行 `advance_graph` + `complete_turn`，HTTP StreamingResponse 只是订阅队列；客户端断开不会取消任务。事件仅通过 T2 提交后发送：`start` → `status(checking_products)` → `message`/`question` → 可选 `products`（完整批次/有序 items/当时价格）→ `done`；失败只发 `error`（脱敏 code/message/request_id/retryable），不发 done、不产生助手消息/批次。事件 id 单调递增、JSON 单行 UTF-8。
+    - `backend/app/services/turns.py`：T2 完成快照补充 `user_message_id`/`user_message_seq`（用于同号重放快照与恢复对账，不改变业务表结构）。
+    - `backend/app/main.py`：lifespan 初始化 checkpoint runtime、单图、`TurnService`、`ProductBatchService` 与 `ChatStreamManager`；checkpoint/graph 不可用时保留 live/auth，聊天端点 503；关闭时先取消后台流任务、关闭 checkpoint runtime 与 DB 引擎。
+    - `backend/app/services/__init__.py`：导出流服务与错误文案辅助。
+  - **前端消费者端**：
+    - `frontend/apps/consumer/src/services/sse.ts`：增量 `SseDecoder`（TextDecoder stream 解码中文跨 chunk、CRLF/LF/CR、多行 data、注释/心跳忽略、空行才派发，EOF 未完成事件丢弃）与 `readSseEvents`。
+    - `frontend/apps/consumer/src/services/chatTypes.ts`：严格校验商品项/批次/快照（整数最小货币单位 `price_minor`、三位大写币种、唯一 position/SKU、范围限制），`formatMinorAmount` 仅按整数分显示。
+    - `frontend/apps/consumer/src/services/chatApi.ts`：Fetch POST SSE（Authorization/JSON body/Accept text/event-stream、AbortSignal），区分 SSE、202 JSON（运行中）、200 JSON（完成重放快照）、非 2xx 错误信封规范化（5xx 隐藏上游消息）、EOF/协议中断；`createConversation`/`listMessages`/`getRun` 走共享 Axios 客户端。
+    - `frontend/apps/consumer/src/stores/chat.ts`：每标签页独立 Pinia 状态。发送前保存 pending 到 sessionStorage；仅收到 `done` 后从历史 API 重新加载已提交消息（替换而非追加，去重渲染）；`products` 事件非法则忽略；响应/网络错误不冒充成功；断流后有 run_id 按 `/runs/{id}` 轮询完成并加载快照，无 run_id 保留原 `client_message_id` 供同号重发/刷新后自动恢复；`registerRenderedBatches` 只登记当前 DOM 实际渲染出的卡片批次并更新本标签页 `latestBatchId`，`askFromCard` 显式携带卡片自己的 batch_id；切店/会话失效中止流、清空消息/引用/pending 并忽略迟到响应。
+    - `frontend/apps/consumer/src/components/ProductCard.vue`、`ChatPanel.vue`：商品卡片展示序号/SKU/标题/内存/格式化价格与“当时展示价/历史快照”标识及卡片追问按钮；聊天面板展示阶段、错误（含 code/request_id）、恢复按钮、历史消息、新会话、URL `?conversation=` 持久化、Vue `nextTick` 后扫描实际 DOM 卡片批次登记引用；切店监听 auth epoch 清空状态与 URL 参数。
+    - `frontend/apps/consumer/src/views/HomeView.vue`、`App.vue`、`styles.css`：登录后展示聊天面板；App 启动通过 refresh cookie 恢复会话；补充聊天/卡片样式。
+    - `frontend/apps/consumer/src/stores/auth.ts`：增加 `bootstrap()` 用 HttpOnly refresh cookie + 可读 `cm_csrf` cookie 恢复会话；`refresh/switchTenant/logout` CSRF 值优先取当前 `cm_csrf` cookie，避免多标签页刷新轮换后旧标签页使用过期 CSRF。
+  - **测试与验收映射**：
+    - 后端 `tests/unit/test_chat_stream.py`（3 项）：SSE UTF-8 单行帧/中文/换行转义、错误文案隐藏内部细节、异常 code 白名单回退。
+    - 后端 `tests/integration/test_m4_04_chat_sse.py`（5 项，隔离 `cmh_local` 临时业务库/检查点库 + 真实规则图/AsyncPostgresSaver）：HTTP/鉴权/字段拒绝/真实 POST SSE 中文帧与商品批次；历史快照在改价后保持当时价格、分页、完成重放 200 JSON 稳定且不新增 run/消息/批次、同号异内容 409、同店异用户/跨店 404；缺失批次澄清、跨店批次拒绝且不泄露；F14a 慢图断连后 202 运行中/同号重放 200 快照/仅一份消息批次；图异常只发 error 且无助手输出；未配置 checkpoint 时 503 `CHAT_NOT_CONFIGURED`。
+    - 前端 `tests/sse.spec.ts`（7）、`tests/chat-api.spec.ts`（6）、`tests/chat.spec.ts`（13）、`tests/chat-components.spec.ts`（2）：SSE 中文逐字节拆包/CRLF/多行/半包丢弃；商品金额与快照严格校验；Fetch POST 请求契约、202/200 JSON、409/503 错误规范化、EOF/协议中断；store 仅在 done 后提交、仅 DOM 渲染后登记批次、双标签页各自 latestBatch、中断同号重试、run 轮询、重放快照、非法商品事件/历史价格不渲染、终端错误不产生助手消息、切店清空与迟到响应丢弃、刷新后恢复 pending（无 run_id 重发同号 / 有 run_id 只轮询不重发）、隐藏会话 404；ProductCard 历史价格格式与卡片批次事件。
+    - 浏览器端 `tests/e2e/conftest.py` + `tests/e2e/test_m4_04_browser.py`（4 项，无头 Chromium（本机 ms-playwright chromium-1254）/ Playwright 1.66.1，Vite 代理 8080 → uvicorn 8000，隔离 `cmh_local` 临时库）：设计步骤 1–3 + API 重启后刷新恢复历史/条件 + 切店清空并隔离旧会话；截断第二个 products 事件为半包后按 run_id 恢复完整快照且仅渲染一次 + 越界“第9款”拒绝；首个聊天响应完全丢失后刷新按原 client_message_id 重发返回 200 JSON 且服务端仅 1 run/2 消息/1 批次；同一会话双标签页按各自已渲染批次解析“第二款”（价格变更后排序反转），跨店批次注入不可见，新会话缺批次先澄清。
+    - `scripts/verify.py`：新增 `M4-04`（fullstack，backend_min_tests=325、frontend_min_tests=48、min_tests=370，后端超时 700s）与 `F14a`（3 项：1 集成 + 2 浏览器故障场景）；fullstack runner 支持任务级后端超时。
+    - `backend/pyproject.toml` / `backend/requirements.lock`：dev 依赖新增并锁定 `playwright==1.66.1`（复用本机已安装 Chromium，不下载浏览器）。
+- **环境/迁移影响**：无新增数据库迁移；未改动 `infra/`、`.env`、`.env.test`、数据卷或 `cm_dev`；未删除/重置任何数据库。E2E 仅使用 `cmh_local` 隔离 PostgreSQL 15432 的临时业务库/检查点库（每次测试后删除）；uvicorn/Vite/Chromium 子进程均已停止。`cm_dev` 18 个常驻容器保持运行；`cm_checkpoint` 保持 M1-04 迁移状态；`cm_dev` 业务库仍未应用迁移 `0002`–`0005`。未输出/写入任何真实密钥，`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持；Playwright 浏览器路径自动发现本机 `ms-playwright/chromium-1254`。
+- **验证**：
+  1. `D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-205530-m4-04/doctor.json`、`doctor.exit`。
+  2. `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M4-04 --run-id 20261221-205530-m4-04` → exit 0；**375/375 通过**（后端 pytest 327 = 274 单元 + 49 集成 + 4 浏览器 E2E；前端 48 = http-client 12 + consumer 36；类型检查、Vite 生产构建通过；0 跳过；总耗时 213.344s，其中 pytest 202.844s；E2E 4 项约 61s 单独复跑）。证据：`.harness/runs/20261221-205530-m4-04/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`、`junit-http-client.xml`、`junit-consumer.xml`、`vitest-consumer.txt`。
+  3. `D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F14a --run-id 20261221-205926-f14a` → exit 0；**3/3 通过**（慢图断连 202/200 快照；半包 products 恢复一次；丢失响应刷新同号重发；39.703s）。证据：`.harness/runs/20261221-205926-f14a/`。
+  4. 临时库均自动删除；`cmh_local` 已停止（无运行容器）；8000/8080 端口释放；`cm_dev` 18 个容器保持运行。
+- **证据**：`.harness/runs/20261221-205530-m4-04/`、`.harness/runs/20261221-205926-f14a/`；`backend/app/api/chat.py`、`backend/app/services/chat_stream.py`、`backend/app/services/turns.py`、`backend/app/main.py`；`frontend/apps/consumer/src/services/{sse,chatApi,chatTypes}.ts`、`stores/chat.ts`、`components/{ChatPanel,ProductCard}.vue`、`stores/auth.ts`；`tests/unit/test_chat_stream.py`、`tests/integration/test_m4_04_chat_sse.py`、`tests/e2e/test_m4_04_browser.py`、`frontend/apps/consumer/tests/{sse,chat-api,chat,chat-components}.spec.ts`。
+- **遗留与风险 / 未执行项**：
+  - Demo A 最短路径至 M4-04 完成，但完整 P0 仍缺 M0-03、M2-02/M2-03/M2-04、M3、M4-01/M4-02 等；本任务不替代 P0 总验收。
+  - 浏览器 E2E 使用本机无头 Chromium + Vite dev proxy + HTTP 本地回路（测试配置 `AUTH_COOKIE_SECURE=false`）；未验证真实 HTTPS/Nginx 无缓冲 SSE 部署、真实移动设备/多浏览器、网络抖动长时间压测。
+  - SSE 断流后的后台任务只存在于当前 API 进程内存任务；若进程在 T1 后崩溃，仍依赖既有 M1-06 `recover_turn`/租约恢复，尚未提供自动运维恢复入口。
+  - 浏览器端未实现 action/售后卡片、订单、政策 FAQ/检索、商品对比、长期偏好、指标面板；由 M6/M3/M5/M8 等后续任务承担。
+  - 未接入真实 LLM/Embedding/ES/Milvus/Neo4j/知识库，仍为规则图与 fixture；`cm_dev` 业务库未应用迁移 `0002`–`0005`；`INF-01` 真实 Langfuse Trace 与 Span 业务落库待验证项保留；用户 DeepSeek API Key 未落盘。
+- **下一步**：Demo A 最短路径已完成；按 P0 依赖下一步做 `M0-03`（错误响应、CI、OTLP 到业务 Span Writer），随后 `M2-02`（Outbox 与 Kafka 消费）、`M3-01`、`M4-01` 等。复验命令：
+  `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M4-04`
+  `D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F14a`

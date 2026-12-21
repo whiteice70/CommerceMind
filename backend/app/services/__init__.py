@@ -1,4 +1,10 @@
 """Business services: conversation turns, ownership and short transactions."""
+from .chat_stream import (
+    ChatStreamManager,
+    ChatTurnStream,
+    format_sse,
+    turn_error_message,
+)
 from .turns import (
     CheckpointStateInvalidError,
     ConversationAccessDeniedError,
@@ -28,6 +34,10 @@ from .turns import (
 )
 
 __all__ = [
+    "ChatStreamManager",
+    "ChatTurnStream",
+    "format_sse",
+    "turn_error_message",
     "CheckpointStateInvalidError",
     "ConversationAccessDeniedError",
     "ConversationBusyError",

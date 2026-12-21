@@ -28,6 +28,26 @@ function cloneStore(store: StoreInfo): StoreInfo {
   return { ...store };
 }
 
+/** CSRF cookie is readable by design so an old tab can use the latest token. */
+function readCsrfCookie(): string | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+  const prefix = "cm_csrf=";
+  for (const part of document.cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      const value = trimmed.slice(prefix.length);
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    }
+  }
+  return null;
+}
+
 export const useAuthStore = defineStore("auth", {
   state: () => ({
     status: "anonymous" as AuthStatus,
@@ -119,16 +139,13 @@ export const useAuthStore = defineStore("auth", {
       }
     },
     async switchTenant(tenantId: string, api: AuthApi = authApi) {
-      if (
-        this.status !== "authenticated" ||
-        !this.accessToken ||
-        !this.csrfToken
-      ) {
+      const csrf = readCsrfCookie() ?? this.csrfToken;
+      if (this.status !== "authenticated" || !this.accessToken || !csrf) {
         return;
       }
       const snapshot = {
         access_token: this.accessToken,
-        csrf_token: this.csrfToken,
+        csrf_token: csrf,
         session_version: this.sessionVersion,
       };
       // Bump epoch before waiting so late responses from the old store are dropped.
@@ -161,10 +178,10 @@ export const useAuthStore = defineStore("auth", {
       }
     },
     async refresh(api: AuthApi = authApi) {
-      if (!this.csrfToken) {
+      const csrf = readCsrfCookie() ?? this.csrfToken;
+      if (!csrf) {
         return;
       }
-      const csrf = this.csrfToken;
       const operationEpoch = ++this.epoch;
       this.loading = true;
       this.error = null;
@@ -193,10 +210,25 @@ export const useAuthStore = defineStore("auth", {
         }
       }
     },
+    /** Restore a browser session after refresh using the HttpOnly refresh cookie. */
+    async bootstrap(api: AuthApi = authApi) {
+      if (
+        this.status !== "anonymous" ||
+        this.loading ||
+        this.accessToken
+      ) {
+        return;
+      }
+      const csrf = readCsrfCookie();
+      if (!csrf) {
+        return;
+      }
+      await this.refresh(api);
+    },
     async logout(api: AuthApi = authApi) {
       const snapshot = {
         accessToken: this.accessToken,
-        csrfToken: this.csrfToken,
+        csrfToken: readCsrfCookie() ?? this.csrfToken,
       };
       // Clear private state immediately; late responses and errors are stale.
       this.epoch += 1;

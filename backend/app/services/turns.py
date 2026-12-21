@@ -1088,6 +1088,19 @@ class TurnService:
                     )
                 ).scalar_one()
             )
+            user_row = (
+                await session.execute(
+                    sql_text(
+                        "SELECT id, seq FROM agent.messages "
+                        "WHERE run_id = :run_id AND role = 'user'"
+                    ),
+                    {"run_id": claim.run_id},
+                )
+            ).mappings().first()
+            if user_row is None:
+                raise TurnVersionConflictError(
+                    "cannot complete a run without its committed user input"
+                )
             reply_message_id = uuid4()
             message_payload = {
                 "batch_id": str(output.batch_id) if output.batch_id else None,
@@ -1136,6 +1149,8 @@ class TurnService:
                 )
             snapshot["message_id"] = str(reply_message_id)
             snapshot["message_seq"] = reply_seq
+            snapshot["user_message_id"] = str(user_row["id"])
+            snapshot["user_message_seq"] = int(user_row["seq"])
             snapshot["conversation_id"] = str(claim.conversation_id)
             snapshot["run_id"] = str(claim.run_id)
 

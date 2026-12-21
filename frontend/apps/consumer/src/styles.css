@@ -329,3 +329,276 @@ button {
 .auth-actions {
   margin-top: 8px;
 }
+
+/* Chat + product cards */
+.secondary-button {
+  padding: 8px 14px;
+  border: 1px solid #0f766e;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #0b5f58;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secondary-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.chat-panel {
+  margin-bottom: 24px;
+  padding: 22px 24px;
+  background: #ffffff;
+  border: 1px solid #dce4ea;
+  border-radius: 14px;
+  box-shadow: 0 6px 20px rgba(16, 42, 67, 0.05);
+}
+
+.chat-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.chat-panel__head h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  color: #102a43;
+}
+
+.chat-panel__sub {
+  margin: 0;
+  color: #52606d;
+  font-size: 13px;
+}
+
+.chat-panel__sub code,
+.chat-error code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f0f4f8;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12px;
+}
+
+.chat-error {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #f0b4b4;
+  background: #fff5f5;
+  color: #742a2a;
+  font-size: 13px;
+}
+
+.chat-error__meta {
+  color: #9b2c2c;
+}
+
+.chat-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 520px;
+  overflow-y: auto;
+  padding: 12px;
+  margin-bottom: 14px;
+  border: 1px solid #e4ebf1;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.chat-empty {
+  margin: 0;
+  color: #627d98;
+  font-size: 14px;
+}
+
+.chat-message {
+  max-width: 86%;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid #dce4ea;
+  background: #ffffff;
+}
+
+.chat-message--user {
+  align-self: flex-end;
+  background: #e6f4f1;
+  border-color: #bfe5de;
+}
+
+.chat-message--pending {
+  opacity: 0.75;
+}
+
+.chat-message__role {
+  display: block;
+  margin-bottom: 4px;
+  color: #52606d;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chat-message__content {
+  margin: 0;
+  white-space: pre-wrap;
+  color: #102a43;
+  font-size: 14px;
+}
+
+.chat-stage {
+  margin: 0;
+  color: #0b5f58;
+  font-size: 13px;
+}
+
+.chat-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid #f0d58c;
+  border-radius: 10px;
+  background: #fffbea;
+  color: #7c5a08;
+  font-size: 13px;
+}
+
+.chat-recovery p {
+  margin: 0;
+}
+
+.chat-form__label {
+  display: block;
+  margin-bottom: 6px;
+  color: #334e68;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chat-form__row {
+  display: flex;
+  gap: 10px;
+}
+
+.chat-form__row input {
+  flex: 1;
+  padding: 10px 12px;
+  border: 1px solid #cbd5df;
+  border-radius: 9px;
+  font: inherit;
+  color: #102a43;
+  background: #ffffff;
+}
+
+.chat-form__row input:disabled {
+  background: #f0f4f8;
+  cursor: not-allowed;
+}
+
+.product-card {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #dce4ea;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.product-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.product-card__label {
+  color: #102a43;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.product-card__tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #eef2f7;
+  color: #52606d;
+  font-size: 11px;
+}
+
+.product-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.product-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid #e4ebf1;
+  border-radius: 8px;
+  background: #fbfdff;
+}
+
+.product-item__main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  color: #102a43;
+}
+
+.product-item__position {
+  color: #0b5f58;
+  font-weight: 700;
+}
+
+.product-item__sku {
+  margin-right: 6px;
+}
+
+.product-item__title {
+  color: #334e68;
+}
+
+.product-item__memory {
+  margin-left: 6px;
+  color: #627d98;
+  font-size: 12px;
+}
+
+.product-item__side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.product-item__price {
+  color: #102a43;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.product-ask-button {
+  padding: 5px 9px;
+  border: 1px solid #0f766e;
+  border-radius: 7px;
+  background: #f0fbf9;
+  color: #0b5f58;
+  font-size: 12px;
+  cursor: pointer;
+}

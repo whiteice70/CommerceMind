@@ -6,10 +6,15 @@ from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
+import logging
+
 from fastapi.responses import JSONResponse
 
 from app.api.auth import router as auth_router
+from app.api.chat import router as chat_router
 from app.api.errors import install_error_handlers
+from app.agent import build_guide_graph, open_checkpoint_runtime
+from app.commerce import ProductBatchService
 from app.core.config import Settings, get_settings
 from app.iam import (
     AuthService,
@@ -22,6 +27,9 @@ from app.infrastructure.db import (
     create_db_engine,
     create_session_factory,
 )
+from app.services import ChatStreamManager, TurnService
+
+logger = logging.getLogger(__name__)
 
 _REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -40,6 +48,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.auth_service = None
         app.state.csrf_service = None
         app.state.token_service = None
+        app.state.checkpoint_runtime = None
+        app.state.turn_service = None
+        app.state.chat_stream_manager = None
+        app.state.batch_service = None
         try:
             token_service = JwtTokenService.from_settings(active_settings)
             csrf_service = CsrfTokenService(active_settings.jwt_signing_key)
@@ -57,8 +69,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.csrf_service = None
             app.state.token_service = None
         try:
+            checkpoint_runtime = await open_checkpoint_runtime(active_settings)
+            app.state.checkpoint_runtime = checkpoint_runtime
+            guide_graph = build_guide_graph(
+                checkpoint_runtime.saver, session_factory
+            )
+            turn_service = TurnService(
+                session_factory=session_factory,
+                checkpoint_runtime=checkpoint_runtime,
+                graph=guide_graph,
+                owner_id=f"api-{uuid4().hex}",
+            )
+            app.state.turn_service = turn_service
+            app.state.batch_service = ProductBatchService(session_factory)
+            app.state.chat_stream_manager = ChatStreamManager(turn_service)
+        except Exception as exc:  # noqa: BLE001 - keep live/ready independent
+            # Chat endpoints return 503 while checkpoint/graph is not configured.
+            logger.warning(
+                "chat graph unavailable at startup: %s", type(exc).__name__
+            )
+            app.state.checkpoint_runtime = None
+            app.state.turn_service = None
+            app.state.chat_stream_manager = None
+            app.state.batch_service = None
+        try:
             yield
         finally:
+            manager = getattr(app.state, "chat_stream_manager", None)
+            if manager is not None:
+                await manager.aclose()
+            runtime = getattr(app.state, "checkpoint_runtime", None)
+            if runtime is not None:
+                await runtime.aclose()
             await engine.dispose()
 
     app = FastAPI(
@@ -84,6 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     install_error_handlers(app)
     app.include_router(auth_router)
+    app.include_router(chat_router)
 
     @app.get("/health/live", tags=["health"])
     def live() -> dict[str, str]:

@@ -1,0 +1,705 @@
+{
+  "version": "2.6.1",
+  "tasks": [
+    {
+      "id": "INF-01",
+      "depends_on": [],
+      "deliverable": "复核现有基础设施",
+      "acceptance": "附录 A 原回执与差异，未验证项单列",
+      "faults": [],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M0-01",
+      "depends_on": [],
+      "deliverable": "FastAPI 工厂、live、doctor 与 verify",
+      "acceptance": "无外部依赖返回 200，零收集和失败子进程都不能通过",
+      "faults": [],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M0-02",
+      "depends_on": [
+        "M0-01",
+        "INF-01"
+      ],
+      "deliverable": "异步数据库、迁移、测试栈隔离",
+      "acceptance": "空库升 head，断库 live 200、ready 503",
+      "faults": [],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M0-03",
+      "depends_on": [
+        "M0-02"
+      ],
+      "deliverable": "错误响应、CI、OTLP 到业务 Span Writer",
+      "acceptance": "业务 Span 入库可查，Writer 故障与业务池隔离；完整 F15 移到 M5-02",
+      "faults": [],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M0-04",
+      "depends_on": [
+        "M0-01"
+      ],
+      "deliverable": "Vue 工作区与共享 HTTP 客户端",
+      "acceptance": "消费者入口构建，模拟错误可展示 request_id",
+      "faults": [],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M1-01",
+      "depends_on": [
+        "M0-02"
+      ],
+      "deliverable": "租户、成员、RLS",
+      "acceptance": "同一连接交替双店，缺上下文及错误写入均被拒",
+      "faults": [
+        "F17"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M1-02",
+      "depends_on": [
+        "M1-01"
+      ],
+      "deliverable": "bcrypt、JWT、轮换、RBAC",
+      "acceptance": "旧刷新凭证重放被拒，通用本人资源授权有单测，真实订单归属在 M6-01 验证",
+      "faults": [],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M1-03",
+      "depends_on": [
+        "M1-02",
+        "M0-04"
+      ],
+      "deliverable": "登录切店和版本控制",
+      "acceptance": "撤权后旧响应不可见，旧请求不能覆盖新店",
+      "faults": [],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M1-04",
+      "depends_on": [
+        "M1-02"
+      ],
+      "deliverable": "独立 Saver 迁移和连接池",
+      "acceptance": "运行角色无 DDL，固定图重启后读回同一线程，跨店被拒",
+      "faults": [
+        "F13",
+        "F17"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M1-06",
+      "depends_on": [
+        "M1-04"
+      ],
+      "deliverable": "会话归属、消息、run 与短事务",
+      "acceptance": "短事务、单活、输入去重与模拟等待释放连接，固定图验证 T1/T2 崩溃恢复",
+      "faults": [
+        "F08",
+        "F13"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M2-01",
+      "depends_on": [
+        "M1-02"
+      ],
+      "deliverable": "商品库存、合成种子、有界 SQL",
+      "acceptance": "同店重复导入无增量，金额单位正确，无库存或异店商品拒绝",
+      "faults": [],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M4-07",
+      "depends_on": [
+        "M1-06",
+        "M2-01"
+      ],
+      "deliverable": "单图规则导购与字段补丁",
+      "acceptance": "进程重启保留条件，旧目标补丁不能污染新目标，验证服务端断点恢复",
+      "faults": [],
+      "stage": "P0",
+      "cases": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A16",
+        "A18"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M4-04",
+      "depends_on": [
+        "M4-07",
+        "M1-03"
+      ],
+      "deliverable": "消费者 SSE、卡片、历史快照",
+      "acceptance": "浏览器完成步骤 1–3 与切店，校验半包、原号重发和双标签页批次",
+      "faults": [
+        "F14a"
+      ],
+      "stage": "P0",
+      "cases": [
+        "A06",
+        "A18",
+        "A20",
+        "A21"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M0-05",
+      "depends_on": [
+        "M0-03"
+      ],
+      "deliverable": "异步 Redis、SingleFlight、熔断",
+      "acceptance": "50 个同进程重叠请求只加载一次，取消后无残留",
+      "faults": [
+        "F07"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M2-02",
+      "depends_on": [
+        "M2-01"
+      ],
+      "deliverable": "Outbox 与 Kafka 消费",
+      "acceptance": "同事务写事件，暂停再恢复无事件缺口",
+      "faults": [
+        "F10"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M2-03",
+      "depends_on": [
+        "M2-02"
+      ],
+      "deliverable": "Inbox、jobs、Celery 与补偿",
+      "acceptance": "真实队列与两个测试目标验证版本幂等、写后崩溃、系统身份与补偿",
+      "faults": [
+        "F11",
+        "F12"
+      ],
+      "stage": "P0",
+      "cases": [
+        "A23"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M2-04",
+      "depends_on": [
+        "M2-03",
+        "M0-05"
+      ],
+      "deliverable": "商品版本与静态缓存",
+      "acceptance": "旧回填不能污染新键，涨价缺货立即生效",
+      "faults": [
+        "F10",
+        "F12"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M3-01",
+      "depends_on": [
+        "M2-01"
+      ],
+      "deliverable": "ES 型号与关键词召回",
+      "acceptance": "型号优先、硬条件回表、合法空集独立处理",
+      "faults": [],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M3-02",
+      "depends_on": [
+        "M2-03"
+      ],
+      "deliverable": "BGE-M3 与 Milvus",
+      "acceptance": "真实 1024 维查询，超时退化，隔离实测 GPU 指标",
+      "faults": [
+        "F04"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M3-03",
+      "depends_on": [
+        "M3-01",
+        "M3-02"
+      ],
+      "deliverable": "双路 RRF、按需 Neo4j、候选补查",
+      "acceptance": "A07，普通搜索零图调用，兼容性无证据不承诺",
+      "faults": [
+        "F05"
+      ],
+      "stage": "P0",
+      "cases": [
+        "A07"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M3-04",
+      "depends_on": [
+        "M3-03"
+      ],
+      "deliverable": "知识切片、发布、引用",
+      "acceptance": "过期撤回立即不可引用，索引滞后时不推荐旧政策",
+      "faults": [
+        "F20"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M3-06",
+      "depends_on": [
+        "M2-04",
+        "M3-03"
+      ],
+      "deliverable": "短时向量复用与候选缓存",
+      "acceptance": "验证索引缺口、真实双目标 Worker 恢复、向量复用与条件变化重检索",
+      "faults": [
+        "F04",
+        "F07"
+      ],
+      "stage": "P0",
+      "cases": [
+        "A08",
+        "A19",
+        "A23"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M4-01",
+      "depends_on": [
+        "M1-06"
+      ],
+      "deliverable": "模型网关、预算与费用账本",
+      "acceptance": "模拟主备超时，预留、未知费和重复结算分离",
+      "faults": [
+        "F01",
+        "F25"
+      ],
+      "stage": "P0",
+      "cases": [
+        "A09",
+        "A22"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M4-02",
+      "depends_on": [
+        "M4-04",
+        "M4-01",
+        "M3-04"
+      ],
+      "deliverable": "同一主图接入有限工具循环、模板和校验",
+      "acceptance": "最小工具集、固定路径和局部循环，禁止错误 ID 与无依据政策",
+      "faults": [
+        "F02",
+        "F03",
+        "F17"
+      ],
+      "stage": "P0",
+      "cases": [
+        "A10"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M4-05",
+      "depends_on": [
+        "M3-06",
+        "M4-02"
+      ],
+      "deliverable": "公开精确 FAQ 与授权隔离",
+      "acceptance": "公开重复命中跳过生成，跨店、撤回与私有问句禁用",
+      "faults": [
+        "F20",
+        "F23a"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M3-05",
+      "depends_on": [
+        "M3-04",
+        "M3-06"
+      ],
+      "deliverable": "检索评估与 GPU 资源保护",
+      "acceptance": "单路、双路与按需图谱对照。精排关闭仅验证回退，启用后加真实测试",
+      "faults": [
+        "F06a",
+        "F21",
+        "F22"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {
+        "ENABLE_RERANK=1": [
+          "F06b"
+        ]
+      }
+    },
+    {
+      "id": "M5-01",
+      "depends_on": [
+        "M4-05",
+        "M3-05"
+      ],
+      "deliverable": "商家端、发布进度与管理接口",
+      "acceptance": "商品版本冲突可见，发布失败保留旧版，运营看不到私聊",
+      "faults": [],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M5-02",
+      "depends_on": [
+        "M5-01",
+        "M0-03"
+      ],
+      "deliverable": "平台端、Grafana、Langfuse",
+      "acceptance": "三端构建，真实 Trace 与业务 Span 可关联，遥测丢失可见",
+      "faults": [
+        "F15",
+        "F18"
+      ],
+      "stage": "P0",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M5-03",
+      "depends_on": [
+        "M5-02"
+      ],
+      "deliverable": "全局限额、租户公平性与保护",
+      "acceptance": "验证跨进程配额回收、总预算保护、流中撤权和租户公平性",
+      "faults": [
+        "F07",
+        "F08",
+        "F09",
+        "F16",
+        "F25"
+      ],
+      "stage": "P0",
+      "cases": [
+        "A24",
+        "A25"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M5-04",
+      "depends_on": [
+        "M5-03"
+      ],
+      "deliverable": "P0 质量与成本报告",
+      "acceptance": "复验 P0 用例和第 9 节步骤 1–5，报告模拟与真实用量、三端和质量",
+      "faults": [],
+      "stage": "P0",
+      "cases": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A16",
+        "A18",
+        "A19",
+        "A20",
+        "A21",
+        "A22",
+        "A23",
+        "A24",
+        "A25"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M6-01",
+      "depends_on": [
+        "M5-04"
+      ],
+      "deliverable": "购物车、本人订单、物流、商品关系维护",
+      "acceptance": "A11，购物车按用户隔离且变更前核价，异主订单不可见，撤销关系立即生效",
+      "faults": [
+        "F17"
+      ],
+      "stage": "P1",
+      "cases": [
+        "A11"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M6-02",
+      "depends_on": [
+        "M6-01"
+      ],
+      "deliverable": "售后提案卡、决定接口、业务幂等",
+      "acceptance": "提案、原回执优先、并发改参、撤权与草稿失败分支",
+      "faults": [
+        "F13",
+        "F14b",
+        "F19"
+      ],
+      "stage": "P1",
+      "cases": [
+        "A12",
+        "A13",
+        "A14",
+        "A17",
+        "A25"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M6-03",
+      "depends_on": [
+        "M6-02"
+      ],
+      "deliverable": "工单与人工交还",
+      "acceptance": "A15，同工单只允许一人领取，接管后停止旧流和确认",
+      "faults": [
+        "F24"
+      ],
+      "stage": "P1",
+      "cases": [
+        "A15"
+      ],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M7-01",
+      "depends_on": [
+        "M6-03"
+      ],
+      "deliverable": "全量回归和负载对照",
+      "acceptance": "全量业务回归与本阶段适用故障，F26 只记 pending，分列降级和真实成功",
+      "faults": [
+        "F01",
+        "F02",
+        "F03",
+        "F04",
+        "F05",
+        "F06a",
+        "F07",
+        "F08",
+        "F09",
+        "F10",
+        "F11",
+        "F12",
+        "F13",
+        "F14a",
+        "F14b",
+        "F15",
+        "F16",
+        "F17",
+        "F18",
+        "F19",
+        "F20",
+        "F21",
+        "F22",
+        "F23a",
+        "F24",
+        "F25"
+      ],
+      "stage": "P1",
+      "cases": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A10",
+        "A11",
+        "A12",
+        "A13",
+        "A14",
+        "A15",
+        "A16",
+        "A17",
+        "A18",
+        "A19",
+        "A20",
+        "A21",
+        "A22",
+        "A23",
+        "A24",
+        "A25"
+      ],
+      "conditional_faults": {
+        "ENABLE_RERANK=1": [
+          "F06b"
+        ]
+      }
+    },
+    {
+      "id": "M7-02",
+      "depends_on": [
+        "M7-01"
+      ],
+      "deliverable": "隔离还原和发布回退演练",
+      "acceptance": "独立目标完成 F26，还原与撤权复核，合并 M7-01 证据生成最终发布报告",
+      "faults": [
+        "F26"
+      ],
+      "stage": "P1",
+      "cases": [],
+      "conditional_faults": {}
+    },
+    {
+      "id": "M8-01",
+      "depends_on": [
+        "M7-02"
+      ],
+      "deliverable": "可选的长期偏好和反馈",
+      "acceptance": "仅启用长期偏好时运行，核验授权、撤销、清理与备份恢复后的旧偏好阻断",
+      "faults": [
+        "F23a"
+      ],
+      "stage": "optional",
+      "cases": [],
+      "conditional_faults": {
+        "ENABLE_LONG_MEMORY=1": [
+          "F23b"
+        ]
+      }
+    }
+  ],
+  "legacy_review_map": {
+    "M1-05": "M2-04",
+    "M4-06": "M4-01",
+    "M4-08": "M3-06",
+    "M4-09": "M6-02",
+    "M4-03": "M8-01",
+    "M5-05": "M5-04"
+  },
+  "milestones": [
+    {
+      "id": "Demo A",
+      "terminal_task": "M4-04",
+      "requires_ancestors": true,
+      "evidence": "双店规则导购、浏览器和重启"
+    },
+    {
+      "id": "Demo B",
+      "terminal_task": "M4-02",
+      "requires_ancestors": true,
+      "evidence": "真实授权模型和双路检索"
+    },
+    {
+      "id": "Demo C",
+      "terminal_task": "M5-02",
+      "requires_ancestors": true,
+      "evidence": "商品同步、知识发布与真实追踪"
+    },
+    {
+      "id": "P0",
+      "terminal_task": "M5-04",
+      "requires_ancestors": true,
+      "evidence": "Demo A–C、三端、质量与成本"
+    },
+    {
+      "id": "P1",
+      "terminal_task": "M7-02",
+      "requires_ancestors": true,
+      "evidence": "P0、交易闭环、隔离恢复和最终报告"
+    },
+    {
+      "id": "P2",
+      "terminal_task": "M8-01",
+      "requires_ancestors": true,
+      "evidence": "长期偏好启用时复验"
+    }
+  ],
+  "optional_task_conditions": {
+    "M8-01": "ENABLE_LONG_MEMORY=1"
+  },
+  "fault_groups": {
+    "F06": [
+      "F06a",
+      "F06b"
+    ],
+    "F14": [
+      "F14a",
+      "F14b"
+    ],
+    "F23": [
+      "F23a",
+      "F23b"
+    ]
+  },
+  "deferred_checks": {
+    "M7-01": {
+      "F26": "M7-02"
+    }
+  },
+  "review_from": "2.6",
+  "legacy_review_map_source": "2.5",
+  "task_id_policy": "V2.6 的 36 个编号和前置关系保持不变。条件测试仅在相应功能启用时必验。"
+}

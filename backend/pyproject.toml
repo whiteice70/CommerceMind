@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "commerce-mind-backend"
+version = "2.6.1"
+description = "CommerceMind V2.6.1 backend (single-agent commerce assistant)"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "fastapi==0.168.3",
+  "uvicorn==0.58.0",
+  "pydantic==2.14.4",
+  "pydantic-settings==2.16.4",
+]
+
+[project.optional-dependencies]
+dev = [
+  "httpx==0.29.0",
+  "pytest==9.2.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["../tests/unit"]
+pythonpath = ["."]
+addopts = "-ra"

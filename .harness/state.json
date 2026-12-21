@@ -1,0 +1,433 @@
+{
+  "schema": 1,
+  "design": "2.6.1",
+  "active": null,
+  "tasks": {
+    "INF-01": {
+      "status": "passed",
+      "run_id": "infra-review-20261220",
+      "base_revision": "no-git; infra acceptance report 2026-12-20 23:49 baseline",
+      "changed_paths": [],
+      "checks": [
+        {
+          "name": "infra_receipt_review",
+          "command": "read infra/reports/acceptance-cm_dev-latest.md; docker ps --filter label=com.docker.compose.project=cm_dev",
+          "exit_code": 0,
+          "passed": 86,
+          "failed": 0,
+          "skipped": 2,
+          "report": "infra/reports/acceptance-cm_dev-latest.md",
+          "mode": "real-env-review"
+        }
+      ],
+      "evidence": [
+        "infra/reports/acceptance-cm_dev-latest.md",
+        "infra/reports/acceptance-cm_dev-20261220-234803.md"
+      ],
+      "blocker": null,
+      "next": "复核完成。未验证项保留：Langfuse 真实 Trace 写入、Span 业务落库；继续 M0-01。"
+    },
+    "M0-01": {
+      "status": "passed",
+      "run_id": "20261221-172015-m0-01",
+      "base_revision": "no-git; initial workspace contained infra/ and V2.6.1 docs; see .harness/runs/20261221-172015-m0-01/baseline-files.txt",
+      "changed_paths": [
+        "AGENTS.md",
+        ".gitignore",
+        "docs/CommerceMind-Design-v2.6.1.md",
+        "docs/CommerceMind-Harness-v2.6.1.md",
+        "docs/CommerceMind-Tasks-v2.6.1.json",
+        "backend/pyproject.toml",
+        "backend/requirements.lock",
+        "backend/app/__init__.py",
+        "backend/app/api/__init__.py",
+        "backend/app/core/__init__.py",
+        "backend/app/core/config.py",
+        "backend/app/main.py",
+        "scripts/doctor.py",
+        "scripts/verify.py",
+        "tests/conftest.py",
+        "tests/unit/test_health.py",
+        "tests/unit/test_doctor.py",
+        "tests/unit/test_verify_contract.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D://conda3//envs//commercemind//python.exe scripts\\doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261221-172015-m0-01/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "unit_tests",
+          "command": "D://conda3//envs//commercemind//python.exe scripts\\verify.py --task M0-01 --run-id 20261221-172015-m0-01",
+          "exit_code": 0,
+          "passed": 15,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261221-172015-m0-01/report.md",
+          "mode": "unit"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261221-172015-m0-01/report.md",
+        ".harness/runs/20261221-172015-m0-01/report.json",
+        ".harness/runs/20261221-172015-m0-01/junit.xml",
+        ".harness/runs/20261221-172015-m0-01/pytest-output.txt",
+        ".harness/runs/20261221-172015-m0-01/commands.log",
+        ".harness/runs/20261221-172015-m0-01/doctor.json",
+        ".harness/runs/20261221-172015-m0-01/baseline-files.txt",
+        ".harness/runs/20261221-172015-m0-01/baseline.md",
+        "backend/requirements.lock"
+      ],
+      "blocker": null,
+      "next": "M0-02 就绪（异步数据库、迁移、测试栈隔离）；M0-04 也可并行（Vue 工作区）。命令: D://conda3//envs//commercemind//python.exe scripts\\verify.py --task M0-01（复验）。"
+    },
+    "M0-02": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M0-01, INF-01"
+    },
+    "M0-03": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M0-02"
+    },
+    "M0-04": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M0-01"
+    },
+    "M1-01": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M0-02"
+    },
+    "M1-02": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M1-01"
+    },
+    "M1-03": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M1-02, M0-04"
+    },
+    "M1-04": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M1-02"
+    },
+    "M1-06": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M1-04"
+    },
+    "M2-01": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M1-02"
+    },
+    "M4-07": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M1-06, M2-01"
+    },
+    "M4-04": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M4-07, M1-03"
+    },
+    "M0-05": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M0-03"
+    },
+    "M2-02": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M2-01"
+    },
+    "M2-03": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M2-02"
+    },
+    "M2-04": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M2-03, M0-05"
+    },
+    "M3-01": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M2-01"
+    },
+    "M3-02": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M2-03"
+    },
+    "M3-03": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M3-01, M3-02"
+    },
+    "M3-04": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M3-03"
+    },
+    "M3-06": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M2-04, M3-03"
+    },
+    "M4-01": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M1-06"
+    },
+    "M4-02": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M4-04, M4-01, M3-04"
+    },
+    "M4-05": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M3-06, M4-02"
+    },
+    "M3-05": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M3-04, M3-06"
+    },
+    "M5-01": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M4-05, M3-05"
+    },
+    "M5-02": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M5-01, M0-03"
+    },
+    "M5-03": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M5-02"
+    },
+    "M5-04": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M5-03"
+    },
+    "M6-01": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M5-04"
+    },
+    "M6-02": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M6-01"
+    },
+    "M6-03": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M6-02"
+    },
+    "M7-01": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M6-03"
+    },
+    "M7-02": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M7-01"
+    },
+    "M8-01": {
+      "status": "pending",
+      "run_id": null,
+      "base_revision": null,
+      "changed_paths": [],
+      "checks": [],
+      "evidence": [],
+      "blocker": null,
+      "next": "待开始；前置: M7-02"
+    }
+  }
+}

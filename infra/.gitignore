@@ -1,0 +1,14 @@
+# Local runtime secrets and generated files
+.env
+.env.*
+!.env.example
+images.lock
+
+# Logs / reports / local run data
+logs/*.log
+reports/*
+!reports/.gitkeep
+secrets/
+.harness/
+__pycache__/
+*.pyc

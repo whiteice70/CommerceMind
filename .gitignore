@@ -1,0 +1,40 @@
+# Secrets and local env files (never commit real values)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+**/.env.example
+secrets/
+*.pem
+
+# Harness runtime logs and evidence
+.harness/runs/
+.harness/*.lock
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+**/.venv/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node / frontend
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+
+# Runtime logs and temporary files
+*.log
+!infra/logs/synthetic.log
+
+# Local model binaries (large, not source)
+embedding/
+reranker/
+
+# Local tooling / assistant state
+.workbuddy/

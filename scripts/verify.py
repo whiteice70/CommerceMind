@@ -22,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS_DIR = ROOT / ".harness" / "runs"
+FRONTEND_DIR = ROOT / "frontend"
 
 TASK_SPECS: dict[str, dict] = {
     "M0-01": {
@@ -56,6 +57,33 @@ TASK_SPECS: dict[str, dict] = {
             "断库检查使用不可达本地端口模拟连接失败；未验证 Redis/Kafka/模型/浏览器",
         ],
     },
+    "M0-04": {
+        "title": "Vue 工作区与共享 HTTP 客户端",
+        "runner": "frontend",
+        "min_tests": 15,
+        "mode": "frontend-unit+typecheck+build",
+        "test_packages": [
+            {
+                "package": "@commercemind/http-client",
+                "min_tests": 12,
+                "junit": "junit-http-client.xml",
+                "output": "vitest-http-client.txt",
+            },
+            {
+                "package": "@commercemind/consumer",
+                "min_tests": 3,
+                "junit": "junit-consumer.xml",
+                "output": "vitest-consumer.txt",
+            },
+        ],
+        "typecheck_packages": ["@commercemind/http-client"],
+        "build_package": "@commercemind/consumer",
+        "build_artifact": "frontend/apps/consumer/dist/index.html",
+        "boundaries": [
+            "真实执行：pnpm 工作区安装的 Vitest 测试（共享 HTTP 客户端 12 项 + 消费者入口 3 项，jsdom）、TypeScript/vue-tsc 类型检查与 Vite 生产构建",
+            "错误展示由 Axios 适配器模拟 503 响应驱动共享 HTTP 客户端规范化链路；未连接真实后端、真实浏览器或 SSE，真实接口联调由后续任务验收",
+        ],
+    },
 }
 
 
@@ -88,8 +116,11 @@ def parse_junit(path: Path) -> dict:
     return counts
 
 
-def evaluate_pytest_result(
-    exit_code: int | None, counts: dict, min_tests: int = 1
+def _evaluate_test_result(
+    exit_code: int | None,
+    counts: dict,
+    min_tests: int,
+    tool_label: str,
 ) -> tuple[bool, list[str]]:
     reasons: list[str] = []
     if counts.get("report_present", True) is False:
@@ -100,7 +131,7 @@ def evaluate_pytest_result(
     skipped = int(counts.get("skipped", 0) or 0)
     passed = tests - failures - errors - skipped
     if exit_code != 0:
-        reasons.append(f"pytest exited {exit_code}")
+        reasons.append(f"{tool_label} exited {exit_code}")
     if tests == 0:
         reasons.append("zero tests collected")
     elif tests < int(min_tests):
@@ -114,6 +145,12 @@ def evaluate_pytest_result(
     if tests > 0 and passed <= 0 and not reasons:
         reasons.append("no passing tests")
     return (len(reasons) == 0, reasons)
+
+
+def evaluate_pytest_result(
+    exit_code: int | None, counts: dict, min_tests: int = 1
+) -> tuple[bool, list[str]]:
+    return _evaluate_test_result(exit_code, counts, min_tests, "pytest")
 
 
 def run_pytest(
@@ -197,6 +234,287 @@ def run_pytest(
         "output_file": str(output_file),
         "run_dir": str(run_dir),
     }
+
+
+def _pnpm_command(*args: str) -> list[str]:
+    base = ["corepack", "pnpm", *args]
+    if os.name == "nt":
+        return ["cmd", "/d", "/s", "/c", *base]
+    return base
+
+
+def _run_step(
+    name: str,
+    command: list[str],
+    cwd: Path,
+    run_dir: Path,
+    output_file: str | None = None,
+    timeout_seconds: int = 240,
+) -> dict:
+    started = time.monotonic()
+    timed_out = False
+    exit_code: int | None = None
+    output = ""
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+            check=False,
+        )
+        exit_code = completed.returncode
+        output = (completed.stdout or "") + (completed.stderr or "")
+    except subprocess.TimeoutExpired as exc:
+        timed_out = True
+        stdout = (
+            exc.stdout
+            if isinstance(exc.stdout, str)
+            else (exc.stdout or b"").decode("utf-8", "replace")
+        )
+        stderr = (
+            exc.stderr
+            if isinstance(exc.stderr, str)
+            else (exc.stderr or b"").decode("utf-8", "replace")
+        )
+        output = stdout + stderr
+    except OSError as exc:
+        output = f"failed to launch command: {exc}"
+
+    duration = round(time.monotonic() - started, 3)
+    if output_file:
+        (run_dir / output_file).write_text(output, encoding="utf-8")
+    with (run_dir / "commands.log").open("a", encoding="utf-8") as handle:
+        handle.write(
+            f"{datetime.now(timezone.utc).isoformat()} exit_code={exit_code} "
+            f"cwd={cwd} cmd={' '.join(command)}\n"
+        )
+    return {
+        "name": name,
+        "command": " ".join(command),
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "duration_sec": duration,
+        "output": output,
+    }
+
+
+def run_frontend_task(task_id: str, spec: dict, run_dir: Path) -> dict:
+    run_dir.mkdir(parents=True, exist_ok=True)
+    steps: list[dict] = []
+    all_passed = True
+    reasons: list[str] = []
+    totals = {"tests": 0, "passed": 0, "failed": 0, "errors": 0, "skipped": 0}
+
+    for package in spec.get("typecheck_packages", []):
+        short = package.rsplit("/", 1)[-1]
+        step = _run_step(
+            f"typecheck:{package}",
+            _pnpm_command("--filter", package, "typecheck"),
+            FRONTEND_DIR,
+            run_dir,
+            output_file=f"typecheck-{short}.txt",
+        )
+        step["passed"] = step["exit_code"] == 0 and not step["timed_out"]
+        if not step["passed"]:
+            all_passed = False
+            reasons.append(f"typecheck {package} failed (exit={step['exit_code']})")
+        steps.append(step)
+
+    for package_spec in spec["test_packages"]:
+        package = package_spec["package"]
+        junit_path = run_dir / package_spec["junit"]
+        if junit_path.exists():
+            junit_path.unlink()
+        step = _run_step(
+            f"tests:{package}",
+            _pnpm_command(
+                "--filter",
+                package,
+                "exec",
+                "vitest",
+                "run",
+                "--reporter=junit",
+                f"--outputFile={junit_path.resolve().as_posix()}",
+            ),
+            FRONTEND_DIR,
+            run_dir,
+            output_file=package_spec["output"],
+        )
+        counts = parse_junit(junit_path)
+        step["counts"] = {
+            "tests": counts["tests"],
+            "passed": max(
+                counts["tests"] - counts["failures"] - counts["errors"] - counts["skipped"],
+                0,
+            ),
+            "failed": counts["failures"],
+            "errors": counts["errors"],
+            "skipped": counts["skipped"],
+        }
+        passed, test_reasons = _evaluate_test_result(
+            step["exit_code"], counts, package_spec["min_tests"], "vitest"
+        )
+        if step["timed_out"]:
+            passed = False
+            test_reasons.append("vitest timed out")
+        step["passed"] = passed
+        step["reasons"] = test_reasons
+        step["junit"] = str(junit_path.relative_to(ROOT)).replace("\\", "/")
+        totals["tests"] += counts["tests"]
+        totals["passed"] += step["counts"]["passed"]
+        totals["failed"] += counts["failures"]
+        totals["errors"] += counts["errors"]
+        totals["skipped"] += counts["skipped"]
+        if not passed:
+            all_passed = False
+            reasons.extend(f"{package}: {reason}" for reason in test_reasons)
+        steps.append(step)
+
+    build_package = spec["build_package"]
+    artifact = ROOT / spec["build_artifact"]
+    if artifact.exists():
+        artifact.unlink()
+    step = _run_step(
+        f"build+typecheck:{build_package}",
+        _pnpm_command("--filter", build_package, "build"),
+        FRONTEND_DIR,
+        run_dir,
+        output_file="build-consumer.txt",
+    )
+    artifact_size = artifact.stat().st_size if artifact.exists() else 0
+    build_reasons: list[str] = []
+    if step["timed_out"]:
+        build_reasons.append("build timed out")
+    if step["exit_code"] != 0:
+        build_reasons.append(f"build exited {step['exit_code']}")
+    if artifact_size <= 0:
+        build_reasons.append(f"build artifact missing or empty: {spec['build_artifact']}")
+    step["passed"] = not build_reasons
+    step["reasons"] = build_reasons
+    step["artifact"] = spec["build_artifact"]
+    step["artifact_size"] = artifact_size
+    if build_reasons:
+        all_passed = False
+        reasons.extend(build_reasons)
+    steps.append(step)
+
+    if totals["tests"] < int(spec["min_tests"]):
+        all_passed = False
+        reasons.append(
+            f"collected {totals['tests']} frontend tests, below required {spec['min_tests']}"
+        )
+
+    exit_code = 0
+    if not all_passed:
+        exit_code = next(
+            (int(s["exit_code"]) for s in steps if isinstance(s["exit_code"], int) and s["exit_code"] != 0),
+            1,
+        )
+    return {
+        "passed": all_passed,
+        "exit_code": exit_code,
+        "counts": totals,
+        "reasons": reasons,
+        "duration_sec": round(sum(float(s["duration_sec"]) for s in steps), 3),
+        "steps": steps,
+        "command": [s["command"] for s in steps],
+    }
+
+
+def _write_frontend_evidence(
+    task_id: str, spec: dict, run_id: str, run_dir: Path, result: dict
+) -> dict:
+    counts = result["counts"]
+    status = "passed" if result["passed"] else "failed"
+    now = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    steps = [
+        {key: value for key, value in step.items() if key != "output"}
+        for step in result["steps"]
+    ]
+    junit_files = [
+        step["junit"]
+        for step in result["steps"]
+        if step.get("junit") and (ROOT / step["junit"]).exists()
+    ]
+    report = {
+        "schema": 1,
+        "design": "2.6.1",
+        "task_id": task_id,
+        "title": spec["title"],
+        "run_id": run_id,
+        "status": status,
+        "mode": spec["mode"],
+        "timestamp": now,
+        "command": " && ".join(result["command"]),
+        "exit_code": result["exit_code"],
+        "counts": counts,
+        "reasons": result["reasons"],
+        "duration_sec": result["duration_sec"],
+        "boundaries": spec["boundaries"],
+        "steps": steps,
+        "evidence": {
+            "report_md": str((run_dir / "report.md").relative_to(ROOT)).replace("\\", "/"),
+            "report_json": str((run_dir / "report.json").relative_to(ROOT)).replace("\\", "/"),
+            "commands_log": str((run_dir / "commands.log").relative_to(ROOT)).replace("\\", "/"),
+            "junit": junit_files[0] if junit_files else None,
+            "junit_files": junit_files,
+            "build_artifact": spec["build_artifact"],
+        },
+    }
+    (run_dir / "report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+    lines = [
+        f"# 验收证据：{task_id}",
+        "",
+        f"- 状态：{status}",
+        f"- 任务：{spec['title']}",
+        f"- 时间：{now}",
+        f"- 模式：{spec['mode']}（真实执行前端测试、类型检查与生产构建）",
+        f"- 实测计数：tests={counts['tests']}, passed={counts['passed']}, failed={counts['failed']}, errors={counts['errors']}, skipped={counts['skipped']}, duration={result['duration_sec']}s",
+        f"- 总退出码：{result['exit_code']}",
+        "",
+        "## 步骤结果",
+        "",
+        "| 步骤 | 退出码 | 通过 | 耗时(s) | 说明 |",
+        "|---|---|---|---|---|",
+    ]
+    for step in result["steps"]:
+        if "counts" in step:
+            detail = (
+                f"tests={step['counts']['tests']}, passed={step['counts']['passed']}, "
+                f"failed={step['counts']['failed']}, skipped={step['counts']['skipped']}"
+            )
+        elif step.get("artifact"):
+            detail = f"artifact={step['artifact']} ({step['artifact_size']} bytes)"
+        else:
+            detail = "typecheck"
+        if step.get("reasons"):
+            detail = f"{detail}; {'; '.join(step['reasons'])}"
+        lines.append(
+            f"| {step['name']} | {step['exit_code']} | {'yes' if step['passed'] else 'no'} | "
+            f"{step['duration_sec']} | {detail} |"
+        )
+    lines.extend(["", "## 失败/未通过原因", ""])
+    if result["reasons"]:
+        lines.extend(f"- {reason}" for reason in result["reasons"])
+    else:
+        lines.append("- 无")
+    lines.extend(["", "## 证据文件", ""])
+    for label, rel in report["evidence"].items():
+        if isinstance(rel, list):
+            for item in rel:
+                lines.append(f"- {label}: `{item}`")
+        elif rel:
+            lines.append(f"- {label}: `{rel}`")
+    lines.extend(["", "## 范围边界", ""])
+    lines.extend(f"- {item}" for item in spec["boundaries"])
+    lines.append("")
+    (run_dir / "report.md").write_text("\n".join(lines), encoding="utf-8")
+    return report
 
 
 def _write_evidence(task_id: str, spec: dict, run_id: str, run_dir: Path, result: dict) -> dict:
@@ -298,13 +616,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     run_dir = RUNS_DIR / run_id
 
-    result = run_pytest(
-        spec["tests"],
-        run_dir=run_dir,
-        min_tests=spec["min_tests"],
-        extra_env=spec.get("env"),
-    )
-    report = _write_evidence(args.task, spec, run_id, run_dir, result)
+    if spec.get("runner") == "frontend":
+        result = run_frontend_task(args.task, spec, run_dir)
+        report = _write_frontend_evidence(args.task, spec, run_id, run_dir, result)
+    else:
+        result = run_pytest(
+            spec["tests"],
+            run_dir=run_dir,
+            min_tests=spec["min_tests"],
+            extra_env=spec.get("env"),
+        )
+        report = _write_evidence(args.task, spec, run_id, run_dir, result)
 
     if args.as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

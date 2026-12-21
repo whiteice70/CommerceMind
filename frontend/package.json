@@ -1,0 +1,14 @@
+{
+  "name": "commercemind-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @commercemind/consumer build",
+    "test": "pnpm --filter @commercemind/http-client test && pnpm --filter @commercemind/consumer test",
+    "typecheck": "pnpm --filter @commercemind/http-client typecheck && pnpm --filter @commercemind/consumer typecheck"
+  }
+}

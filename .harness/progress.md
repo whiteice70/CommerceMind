@@ -66,3 +66,39 @@
 - **环境/进程**：未修改或停止任何 `cm_dev` 容器/卷；仅启动并停止隔离测试栈 `cmh_local`（`127.0.0.1:15432`，卷保留）；未修改 `infra/.env`/`infra/.env.test`。
 - **下一步**：`M0-04`（Vue 工作区与共享 HTTP 客户端）与 `M1-01`（租户、成员、RLS）前置均已满足；按 Demo A 最短路径建议先做 `M0-04`。复验 M0-02：
   `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M0-02`
+
+## 2026-12-21 17:51 (GMT+8) — M0-04 / 20261221-175101-m0-04
+
+- **任务与轮次**：`M0-04` Vue 工作区与共享 HTTP 客户端 / `20261221-175101-m0-04` / 2026-12-21 17:51:01 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02` 均为 passed；`infra/`、`infra/.env`、`infra/.env.test`、`cm_dev` 容器/卷与数据库未改动；`cmh_local-postgres-1` 保持 `Exited (0)`。`HEAD=17096e3`，开工时工作树干净。
+- **状态**：`passed`
+- **基线**：`17096e3`（`main`，工作树在本轮改动前干净）。
+- **实际修改**：
+  - `frontend/package.json`、`frontend/pnpm-workspace.yaml`、`frontend/pnpm-lock.yaml`：pnpm 工作区（`apps/*`、`packages/*`），固定 `packageManager=pnpm@12.30.1`、Node `>=22.12.0`；pnpm 12 安装时按供应链接策略在 `pnpm-workspace.yaml` 追加 `minimumReleaseAgeExclude`（@volar/@vue/language-core、vite、vue-tsc）；未执行 `pnpm approve`。
+  - `frontend/packages/http-client/`（`@commercemind/http-client`）：Axios 共享客户端 `createHttpClient`（`GET/POST/PUT`、默认 `/api/v1`、15s 超时），统一 `ApiError`（code/message/request_id/status/retryable），`normalizeApiError` 支持嵌套 `error`、顶层、FastAPI `detail` 对象、`X-Request-ID` 头回退、非 JSON 响应、超时、断网与取消；5xx 使用通用文案且不暴露上游内部消息；密码/Token 不写入存储。
+  - `frontend/apps/consumer/`（`@commercemind/consumer`）：Vue 3 + TypeScript + Vite + Pinia + Vue Router 消费者入口；开发端口 `127.0.0.1:8080`（代理 `/api` 到 `127.0.0.1:8000`），Pinia 错误 store，`ApiErrorBanner` 展示错误码、`request_id`、可重试标记与关闭按钮，`HomeView` 提供模拟 503 按钮。
+  - 模拟错误通过 `services/demoClient.ts` 的 Axios 适配器返回 503（`DEPENDENCY_UNAVAILABLE`，`request_id=req-sim-7f3a9c21`），走真实共享客户端规范化链路；不依赖后端接口。
+  - `scripts/verify.py`：新增 M0-04 前端验收分支（按包执行 `vitest run --reporter=junit`、读取 JUnit 计数、`typecheck`、消费者 `build` 并校验 `dist/index.html` 非空），保留既有 pytest 分支与 `evaluate_pytest_result` 行为。
+  - `AGENTS.md`：补充前端 pnpm 命令约定。
+  - `.harness/state.json`、`.harness/progress.md`。
+  - 未修改后端业务代码、`infra/`、数据库、容器或数据卷；未新增后端/前端运行时依赖到 conda 环境。
+- **环境**：Node `v22.22.2`、npm `10.9.7`、corepack `0.34.6`、pnpm `12.30.1`（`corepack pnpm`）；npm registry 为 `https://registry.npmmirror.com`。前端依赖精确锁定于 `frontend/pnpm-lock.yaml`（Vue 3.5.48、Vite 8.4.5、TypeScript 5.9.3、Pinia 4.1.1、Vue Router 5.7.6、Axios 1.22.0、Vitest 5.1.2、@vue/test-utils 2.6.0、jsdom 31.3.0、vue-tsc 3.4.4）。安装共 183 包，`frontend/node_modules` 与 `dist/` 均被 `.gitignore` 忽略。
+- **验证**：
+  1. `D://conda3//envs//commercemind//python.exe scripts\doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-175101-m0-04/doctor.json`、`doctor.exit`。
+  2. `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M0-04 --run-id 20261221-175101-m0-04` → exit 0；`tests=15, passed=15, failed=0, errors=0, skipped=0, duration≈7.9s`。证据：`.harness/runs/20261221-175101-m0-04/report.md`、`report.json`、`junit-http-client.xml`、`junit-consumer.xml`、`vitest-http-client.txt`、`vitest-consumer.txt`、`typecheck-http-client.txt`、`build-consumer.txt`、`commands.log`。
+     - `typecheck:@commercemind/http-client` exit 0。
+     - `tests:@commercemind/http-client`：12/12 通过（成功 GET、POST 幂等键与 JSON、嵌套 503 规范化且隐藏内部消息、X-Request-ID 回退、FastAPI detail、非 JSON 502、缺失 request_id、超时、断网、取消、ApiError 透传与序列化、未知异常）。
+     - `tests:@commercemind/consumer`：3/3 通过（jsdom + @vue/test-utils；入口渲染、点击模拟 503 后显示 `DEPENDENCY_UNAVAILABLE` 与 `request_id=req-sim-7f3a9c21`、关闭按钮清除）。
+     - `build+typecheck:@commercemind/consumer` exit 0；`vite build` 产出 `dist/index.html` 412B、CSS 2798B、JS 160455B；构建产物中可检出 `req-sim-7f3a9c21` 与 `request_id` 字符串。
+  3. 回归：`D://conda3//envs//commercemind//python.exe -m pytest tests/unit -q` → 19 passed（含 `verify.py` 合同测试）。证据：`.harness/runs/20261221-175101-m0-04/backend-unit-regression.txt`。
+  4. `git check-ignore` 确认 `frontend/node_modules`、`frontend/apps/consumer/dist` 被忽略；`frontend/` 未提交真实密钥。
+- **证据**：`.harness/runs/20261221-175101-m0-04/`；`frontend/pnpm-lock.yaml`；`frontend/apps/consumer/dist/index.html`（本地构建产物）。
+- **遗留与风险 / 未执行项**：
+  - 本轮未连接真实后端 HTTP 服务、真实浏览器（无 Playwright/Chromium 运行）、SSE 流或登录/租户接口；模拟 503 由 Axios 适配器驱动，真实接口联调由 M1-03 及后续任务验收。
+  - 仅创建消费者入口；商家端、平台端入口尚未创建（按任务最小范围，不预建空壳）。
+  - pnpm 12 提示 `vue-router` 的 `skills` 内容待批准；未执行 `pnpm approve`，不影响安装、测试和构建，后续如确认无风险再处理。
+  - `INF-01` 原有待验证项保留：Langfuse 真实 Trace 写入、Span 业务落库。
+  - 用户提供的 DeepSeek API Key 未写入任何文件/日志/状态；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
+- **环境/进程**：未启动/停止任何 Docker 容器；未修改 `cm_dev`、`cmh_local` 数据或卷；新增前端构建仅在 `frontend/` 下产生被忽略的 `node_modules`、`dist`。
+- **下一步**：`M1-01`（租户、成员、RLS）前置 `M0-02` 已通过，按 Demo A 最短依赖路径建议下一项做 `M1-01`；`M0-03`（错误响应、CI、OTLP 到业务 Span Writer）也已满足前置，可后续安排。复验 M0-04：
+  `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M0-04`

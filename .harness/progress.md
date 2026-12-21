@@ -31,3 +31,38 @@
 - **下一步**：M0-02（异步数据库、迁移、测试栈隔离）与 M0-04（Vue 工作区）均已满足前置（M0-01、INF-01 通过）。建议下一条命令：
   `D:\conda3\envs\commercemind\python.exe scripts\doctor.py --target core`
   随后按 `docs/CommerceMind-Harness-v2.6.1.md` 第 05 节领取 M0-02。
+
+## 2026-12-21 17:39 (GMT+8) — M0-02 / 20261221-173954-m0-02
+
+- **任务与轮次**：`M0-02` 异步数据库、迁移、测试栈隔离 / `20261221-173954-m0-02` / 2026-12-21 17:39:54 +08:00
+- **前置复核**：`INF-01`、`M0-01` 均已 passed；`infra/`、`infra/.env`、`infra/.env.test`、`cm_dev` 容器与数据卷未修改。开工时 `cm_dev` 18 个常驻容器运行中；`HEAD=9747a3a`，工作树仅有本轮进行中的改动。
+- **状态**：`passed`
+- **基线**：`9747a3a`（`main`，工作树在本轮改动前干净）。
+- **实际修改**：
+  - `backend/app/core/config.py`：新增 `PG_*`/`DATABASE_URL`/`ALEMBIC_DATABASE_URL` 配置与 `sqlalchemy_url()`（运行时 `cm_app`）、`migration_url()`（迁移 `cm_migrator`）；密码使用 `SecretStr`，`repr/str` 不暴露。
+  - `backend/app/infrastructure/__init__.py`、`backend/app/infrastructure/db.py`：异步引擎/会话工厂（懒连接）与带超时的 `SELECT 1` 就绪探针。
+  - `backend/app/main.py`：lifespan 创建/释放引擎；`/health/live` 保持无外部依赖 200；新增 `/health/ready`（DB 可用 200 `{"status":"ready"}`，否则 503 `{"status":"not_ready"}`）。
+  - `backend/alembic.ini`、`backend/migrations/env.py`、`backend/migrations/script.py.mako`、`backend/migrations/versions/0001_baseline.py`：Alembic 异步迁移环境，版本表位于 `commerce` schema；baseline 不建任何业务表。
+  - `deploy/compose.test.yaml`、`scripts/teststack.py`：仅覆盖测试项目 `cmh_local` 的 `postgres` 端口到 `127.0.0.1:15432`；`up/stop/status` 仅操作 `core` profile 的 `postgres` 与一次性 `postgres-init`，不删除卷、不触碰 `cm_dev`。
+  - `backend/pyproject.toml`、`backend/requirements.lock`：声明并锁定 `SQLAlchemy`、`asyncpg`、`alembic`、`greenlet`。
+  - `scripts/verify.py`：新增 M0-02 映射（6 个测试文件、最少 18 个用例、`CMH_TEST_STACK=1`）。
+  - `tests/unit/test_db_config.py`、`tests/unit/test_readiness.py`、`tests/integration/test_m0_02_database.py`。
+  - `.harness/state.json`、`.harness/progress.md`。
+- **环境**：`D://conda3//envs//commercemind//python.exe`（Python 3.12.4）；新增依赖安装到同一环境并更新锁文件。测试栈使用 `infra/.env.test` 中已有密钥（不回显、未修改）。
+- **验证**：
+  1. 首次直接运行集成测试失败：`alembic.ini` 缺少日志配置段导致 `KeyError: 'formatters'`；已补齐标准 `[loggers]/[handlers]/[formatters]` 后复测通过。
+  2. `D://conda3//envs//commercemind//python.exe scripts\doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-173954-m0-02/doctor.json`、`doctor.exit`。
+  3. `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M0-02 --run-id 20261221-173954-m0-02` → exit 0；`tests=20, passed=20, failed=0, errors=0, skipped=0`（19 单元 + 1 集成）。证据：`.harness/runs/20261221-173954-m0-02/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`、`teststack-status.txt`。
+  4. 集成测试真实连接隔离库 `127.0.0.1:15432`（`cmh_local`）：在新建空库创建 `commerce` schema 后 `alembic upgrade head` 成功，版本为 `0001_baseline`，`commerce` schema 下仅 1 张 `alembic_version` 表（无业务表）；重复 `upgrade head` 仍为同一版本、仍 1 张表；应用以 `cm_app` 连接该库时 `/health/live` 200、`/health/ready` 200。临时测试库在 `finally` 中删除。
+  5. 断库场景为单元测试：将 `DATABASE_URL` 指向本机未监听端口，`/health/live` 200、`/health/ready` 503 `{"status":"not_ready"}`。属于连接失败模拟，尚未通过停止真实 PostgreSQL 容器演练。
+  6. 测试夹具结束时调用 `teststack.py stop`：`cmh_local-postgres-1` 为 `Exited (0)`，`cmh_local_pgdata` 卷保留。`cm_dev` 仍为 18 个常驻容器运行中（未改动）。
+- **证据**：`.harness/runs/20261221-173954-m0-02/`（report.md、report.json、junit.xml、pytest-output.txt、commands.log、doctor.json、doctor.exit、teststack-status.txt）；`backend/requirements.lock`。
+- **遗留与风险 / 未执行项**：
+  - 未验证 Redis/Kafka/Milvus/ES/Neo4j/模型/浏览器/前端；不在 M0-02 范围。
+  - 真实断库演练（停止数据库容器）未执行；真实 Redis 等其它依赖就绪检查未接入 `/health/ready`。
+  - `INF-01` 原有待验证项保留：Langfuse 真实 Trace 写入、Span 业务落库。
+  - `.harness/runs/` 仍被 `.gitignore` 排除，不进入远端提交；验收证据保留在本机。
+  - 用户提供的 DeepSeek API Key 未写入任何文件/日志/状态；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
+- **环境/进程**：未修改或停止任何 `cm_dev` 容器/卷；仅启动并停止隔离测试栈 `cmh_local`（`127.0.0.1:15432`，卷保留）；未修改 `infra/.env`/`infra/.env.test`。
+- **下一步**：`M0-04`（Vue 工作区与共享 HTTP 客户端）与 `M1-01`（租户、成员、RLS）前置均已满足；按 Demo A 最短路径建议先做 `M0-04`。复验 M0-02：
+  `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M0-02`

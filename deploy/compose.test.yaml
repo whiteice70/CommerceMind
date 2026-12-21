@@ -1,0 +1,7 @@
+# Test-only override for the isolated cmh_local Compose project.
+# Keeps PostgreSQL off host ports for the development stack; only this
+# explicit override publishes the test database on loopback for host tests.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${PG_TEST_PORT:-15432}:5432"

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -35,6 +36,24 @@ TASK_SPECS: dict[str, dict] = {
         "boundaries": [
             "真实执行 pytest 单元测试：应用工厂、/health/live、doctor 行为与 verify 合同",
             "未连接真实数据库、Redis、Kafka、LLM、浏览器或 GPU；这些由后续任务验收",
+        ],
+    },
+    "M0-02": {
+        "title": "异步数据库、迁移、测试栈隔离",
+        "tests": [
+            "tests/unit/test_health.py",
+            "tests/unit/test_doctor.py",
+            "tests/unit/test_verify_contract.py",
+            "tests/unit/test_db_config.py",
+            "tests/unit/test_readiness.py",
+            "tests/integration/test_m0_02_database.py",
+        ],
+        "min_tests": 18,
+        "mode": "unit+integration",
+        "env": {"CMH_TEST_STACK": "1"},
+        "boundaries": [
+            "真实执行：pytest 单元测试 + 隔离 cmh_local PostgreSQL 测试栈（127.0.0.1:15432）空库 Alembic 升 head 与 ready 探针",
+            "断库检查使用不可达本地端口模拟连接失败；未验证 Redis/Kafka/模型/浏览器",
         ],
     },
 }
@@ -103,6 +122,7 @@ def run_pytest(
     python_executable: str | None = None,
     min_tests: int = 1,
     timeout_seconds: int = 300,
+    extra_env: dict[str, str] | None = None,
 ) -> dict:
     if run_dir is None:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -116,6 +136,9 @@ def run_pytest(
 
     python_exe = python_executable or sys.executable
     command = [python_exe, "-m", "pytest", *list(test_paths), "-q", f"--junitxml={junit}"]
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
     started = time.monotonic()
     timed_out = False
     exit_code: int | None = None
@@ -129,6 +152,7 @@ def run_pytest(
             text=True,
             timeout=timeout_seconds,
             check=False,
+            env=env,
         )
         exit_code = completed.returncode
         output = (completed.stdout or "") + (completed.stderr or "")
@@ -274,7 +298,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     run_dir = RUNS_DIR / run_id
 
-    result = run_pytest(spec["tests"], run_dir=run_dir, min_tests=spec["min_tests"])
+    result = run_pytest(
+        spec["tests"],
+        run_dir=run_dir,
+        min_tests=spec["min_tests"],
+        extra_env=spec.get("env"),
+    )
     report = _write_evidence(args.task, spec, run_id, run_dir, result)
 
     if args.as_json:

@@ -16,6 +16,7 @@ from app.api.errors import install_error_handlers
 from app.agent import build_guide_graph, open_checkpoint_runtime
 from app.commerce import ProductBatchService
 from app.core.config import Settings, get_settings
+from app.observability import ApiTelemetry
 from app.iam import (
     AuthService,
     CsrfTokenService,
@@ -68,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.auth_service = None
             app.state.csrf_service = None
             app.state.token_service = None
+        app.state.telemetry = ApiTelemetry(active_settings)
         try:
             checkpoint_runtime = await open_checkpoint_runtime(active_settings)
             app.state.checkpoint_runtime = checkpoint_runtime
@@ -101,6 +103,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             runtime = getattr(app.state, "checkpoint_runtime", None)
             if runtime is not None:
                 await runtime.aclose()
+            telemetry = getattr(app.state, "telemetry", None)
+            if telemetry is not None:
+                telemetry.shutdown()
             await engine.dispose()
 
     app = FastAPI(
@@ -116,7 +121,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             incoming if _REQUEST_ID_PATTERN.fullmatch(incoming) else uuid4().hex
         )
         request.state.request_id = request_id
-        response = await call_next(request)
+        telemetry = getattr(request.app.state, "telemetry", None)
+        if telemetry is not None and telemetry.enabled:
+            with telemetry.server_span(
+                method=request.method,
+                path=request.url.path,
+                request_id=request_id,
+            ) as span:
+                response = await call_next(request)
+                route = request.scope.get("route")
+                route_path = getattr(route, "path", None)
+                telemetry.set_http_result(
+                    span,
+                    method=request.method,
+                    route_path=route_path,
+                    status_code=response.status_code,
+                )
+        else:
+            response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
         if request.url.path == "/api/v1/auth" or request.url.path.startswith(
             "/api/v1/auth/"

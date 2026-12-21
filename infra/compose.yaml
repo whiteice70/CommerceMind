@@ -109,6 +109,9 @@ services:
       CHECKPOINT_APP_USER: ${CHECKPOINT_APP_USER:-cm_checkpoint}
       CHECKPOINT_MIGRATOR_PASSWORD: ${CHECKPOINT_MIGRATOR_PASSWORD}
       CHECKPOINT_APP_PASSWORD: ${CHECKPOINT_APP_PASSWORD}
+      SPAN_WRITER_DB: ${SPAN_WRITER_DB:-commercemind}
+      SPAN_WRITER_DB_USER: ${SPAN_WRITER_DB_USER:-cm_span_writer}
+      SPAN_WRITER_DB_PASSWORD: ${SPAN_WRITER_DB_PASSWORD}
     volumes:
       - ./init/postgres:/scripts:ro
 
@@ -420,6 +423,10 @@ services:
     logging: *default-logging
     mem_limit: 384m
     command: ["--config=/etc/otelcol/config.yaml"]
+    environment:
+      SPAN_WRITER_OTLP_ENDPOINT: ${SPAN_WRITER_OTLP_ENDPOINT:-http://host.docker.internal:4319}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./config/otel/config.yaml:/etc/otelcol/config.yaml:ro
 

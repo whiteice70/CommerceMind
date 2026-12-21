@@ -10,6 +10,7 @@ click==8.5.1
 colorama==0.4.6
 distro==1.9.0
 fastapi==0.168.3
+googleapis-common-protos==1.76.0
 greenlet==3.5.6
 h11==0.16.0
 httpcore2==2.18.1
@@ -32,10 +33,18 @@ Mako==1.4.3
 MarkupSafe==3.0.4
 meteorjson==3.13.0
 opentelemetry-api==1.46.2
+opentelemetry-exporter-http-transport==0.67b2
+opentelemetry-exporter-otlp-common==0.67b2
+opentelemetry-exporter-otlp-proto-common==1.46.2
+opentelemetry-exporter-otlp-proto-http==1.46.2
+opentelemetry-proto==1.46.2
+opentelemetry-sdk==1.46.2
+opentelemetry-semantic-conventions==0.67b2
 ormsgpack==1.13.1
 packaging==26.4
 playwright==1.66.1
 pluggy==1.7.0
+protobuf==7.37.1
 psycopg-binary==3.3.10
 psycopg-pool==3.3.4
 psycopg==3.3.10

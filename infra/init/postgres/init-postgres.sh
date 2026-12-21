@@ -8,6 +8,9 @@ CHECKPOINT_MIGRATOR_USER="${CHECKPOINT_MIGRATOR_USER:-cm_checkpoint_migrator}"
 CHECKPOINT_APP_USER="${CHECKPOINT_APP_USER:-cm_checkpoint}"
 : "${CHECKPOINT_MIGRATOR_PASSWORD:?CHECKPOINT_MIGRATOR_PASSWORD is required}"
 : "${CHECKPOINT_APP_PASSWORD:?CHECKPOINT_APP_PASSWORD is required}"
+SPAN_WRITER_DB="${SPAN_WRITER_DB:-commercemind}"
+SPAN_WRITER_DB_USER="${SPAN_WRITER_DB_USER:-cm_span_writer}"
+: "${SPAN_WRITER_DB_PASSWORD:?SPAN_WRITER_DB_PASSWORD is required}"
 
 psql_run() {
   psql -X -q -v ON_ERROR_STOP=1 --no-psqlrc "$@"
@@ -23,7 +26,10 @@ psql_run \
   -v cp_mig="$CHECKPOINT_MIGRATOR_USER" \
   -v cp_app="$CHECKPOINT_APP_USER" \
   -v cp_mig_pw="$CHECKPOINT_MIGRATOR_PASSWORD" \
-  -v cp_app_pw="$CHECKPOINT_APP_PASSWORD" <<'SQL'
+  -v cp_app_pw="$CHECKPOINT_APP_PASSWORD" \
+  -v sp_db="$SPAN_WRITER_DB" \
+  -v sp_user="$SPAN_WRITER_DB_USER" \
+  -v sp_pw="$SPAN_WRITER_DB_PASSWORD" <<'SQL'
 \connect postgres
 SELECT format('CREATE ROLE cm_migrator LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', :'migrator_pw')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cm_migrator')\gexec
@@ -47,6 +53,12 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'cp_app')\gexec
 
 SELECT format('CREATE DATABASE %I OWNER %I', :'cp_db', :'cp_mig')
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'cp_db')\gexec
+
+-- Dedicated least-privilege telemetry writer role; no UPDATE/DELETE/DDL.
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', :'sp_user', :'sp_pw')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'sp_user')\gexec
+GRANT CONNECT, TEMPORARY ON DATABASE :"sp_db" TO :"sp_user";
+ALTER ROLE :"sp_user" SET statement_timeout = '5s';
 
 ALTER DATABASE :"cp_db" OWNER TO :"cp_mig";
 REVOKE ALL ON DATABASE :"cp_db" FROM PUBLIC;
@@ -111,5 +123,6 @@ check_login cm_app "$PG_APP_PASSWORD" commercemind
 check_login "$LF_PG_USER" "$LF_PG_PASSWORD" "$LF_PG_DB"
 check_login "$CHECKPOINT_MIGRATOR_USER" "$CHECKPOINT_MIGRATOR_PASSWORD" "$CHECKPOINT_DB"
 check_login "$CHECKPOINT_APP_USER" "$CHECKPOINT_APP_PASSWORD" "$CHECKPOINT_DB"
+check_login "$SPAN_WRITER_DB_USER" "$SPAN_WRITER_DB_PASSWORD" "$SPAN_WRITER_DB"
 
-echo "PostgreSQL initialization complete (idempotent; existing passwords preserved)."
+echo "PostgreSQL initialization complete (idempotent; existing passwords preserved; span writer role ready)."

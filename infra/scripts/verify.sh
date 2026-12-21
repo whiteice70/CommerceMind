@@ -405,6 +405,7 @@ secret_keys = [
     "ES_APP_PASSWORD", "GRAFANA_ADMIN_PASSWORD", "LF_PG_PASSWORD", "LF_REDIS_PASSWORD",
     "LF_CLICKHOUSE_PASSWORD", "LF_NEXTAUTH_SECRET", "LF_SALT", "LF_ENCRYPTION_KEY",
     "CHECKPOINT_MIGRATOR_PASSWORD", "CHECKPOINT_APP_PASSWORD",
+    "SPAN_WRITER_DB_PASSWORD",
 ]
 shared = [k for k in secret_keys if a.get(k) and a.get(k) == b.get(k)]
 ports = ["LANGFUSE_PORT", "GRAFANA_PORT", "PROMETHEUS_PORT", "MINIO_API_PORT", "MINIO_CONSOLE_PORT", "NEO4J_BROWSER_PORT"]
@@ -422,7 +423,7 @@ print("OK" if not problems else "; ".join(problems))
 PY
 )"
   if [ "$iso_out" = "OK" ]; then
-    record "isolation.dev_test" PASS "dev/test project names, loopback ports and all 22 secret values are distinct"
+    record "isolation.dev_test" PASS "dev/test project names, loopback ports and all 23 secret values are distinct"
   else
     record "isolation.dev_test" FAIL "dev/test isolation check: $iso_out"
   fi
@@ -454,6 +455,7 @@ ex = load(sys.argv[2])
 required = [
     "CHECKPOINT_DB", "CHECKPOINT_MIGRATOR_USER", "CHECKPOINT_APP_USER",
     "CHECKPOINT_MIGRATOR_PASSWORD", "CHECKPOINT_APP_PASSWORD",
+    "SPAN_WRITER_DB_USER", "SPAN_WRITER_DB_PASSWORD",
 ]
 problems = []
 for k in required:
@@ -467,7 +469,9 @@ if env.get("CHECKPOINT_MIGRATOR_USER") != "cm_checkpoint_migrator":
     problems.append("CHECKPOINT_MIGRATOR_USER != cm_checkpoint_migrator")
 if env.get("CHECKPOINT_APP_USER") != "cm_checkpoint":
     problems.append("CHECKPOINT_APP_USER != cm_checkpoint")
-cp_keys = ("CHECKPOINT_MIGRATOR_PASSWORD", "CHECKPOINT_APP_PASSWORD")
+if env.get("SPAN_WRITER_DB_USER") != "cm_span_writer":
+    problems.append("SPAN_WRITER_DB_USER != cm_span_writer")
+cp_keys = ("CHECKPOINT_MIGRATOR_PASSWORD", "CHECKPOINT_APP_PASSWORD", "SPAN_WRITER_DB_PASSWORD")
 for k in cp_keys:
     if not re.fullmatch(r"[0-9a-f]{64}", env.get(k, "")):
         problems.append(f"{k} is not 64-char hex")
@@ -480,12 +484,12 @@ other = [
     and "ACCESS_KEY" not in k and k not in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
 ]
 if any(env.get(k) in other for k in cp_keys):
-    problems.append("checkpoint passwords reuse existing secret values")
+    problems.append("checkpoint/span-writer passwords reuse existing secret values")
 print("OK" if not problems else "; ".join(problems))
 PY
 )"
 if [ "$cfg_out" = "OK" ]; then
-  record "config.checkpoint_env" PASS "CHECKPOINT_DB=cm_checkpoint, roles cm_checkpoint/cm_checkpoint_migrator, 2 unique 64-hex passwords; .env.example synced"
+  record "config.checkpoint_env" PASS "CHECKPOINT_DB=cm_checkpoint, roles cm_checkpoint/cm_checkpoint_migrator/cm_span_writer, 3 unique 64-hex passwords; .env.example synced"
 else
   record "config.checkpoint_env" FAIL "checkpoint env check: $cfg_out"
 fi

@@ -16,10 +16,21 @@ processors:
     send_batch_size: 1024
 
 exporters:
-  # No Span Writer/business persistence exists yet. Debug export only confirms
-  # receipt; Prometheus scrapes collector internal accepted-spans metrics.
-  debug:
-    verbosity: basic
+  # Business Span Writer (OTLP/HTTP protobuf). Bounded queue + bounded retry
+  # so a Writer outage cannot grow Collector memory without limit.
+  otlphttp/span_writer:
+    endpoint: ${env:SPAN_WRITER_OTLP_ENDPOINT}
+    timeout: 2s
+    compression: none
+    sending_queue:
+      enabled: true
+      num_consumers: 1
+      queue_size: 256
+    retry_on_failure:
+      enabled: true
+      initial_interval: 1s
+      max_interval: 5s
+      max_elapsed_time: 10s
 
 service:
   telemetry:
@@ -34,4 +45,4 @@ service:
     traces:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [debug]
+      exporters: [otlphttp/span_writer]

@@ -448,3 +448,56 @@
 - **下一步**：Demo A 最短路径已完成；按 P0 依赖下一步做 `M0-03`（错误响应、CI、OTLP 到业务 Span Writer），随后 `M2-02`（Outbox 与 Kafka 消费）、`M3-01`、`M4-01` 等。复验命令：
   `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M4-04`
   `D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F14a`
+
+
+## 2026-12-21 21:25 (GMT+8) — M0-03 / 20261221-212213-m0-03
+
+- **任务与轮次**：`M0-03` 错误响应、CI、OTLP 到业务 Span Writer / `20261221-212213-m0-03` / 2026-12-21 21:22:13 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-04`、`M1-01`、`M1-02`、`M1-03`、`M1-04`、`M1-06`、`M2-01`、`M4-07`、`M4-04` 均为 passed；开工时 `HEAD=1d670db` 工作树干净；未重置 `cm_dev` 容器/卷/数据库，未改动 `cm_mvp`。
+- **状态**：`passed`
+- **基线**：`1d670db`（`main`）。
+- **实际修改**：
+  - **统一错误响应**：
+    - `backend/app/api/errors.py`：保留统一错误信封（`code/message/request_id/retryable` + `X-Request-ID` + `Cache-Control: no-store`）；新增 `StarletteHTTPException` 处理器（404 `NOT_FOUND`、405 `METHOD_NOT_ALLOWED` 保留 `Allow`、401 `WWW-Authenticate`、429/5xx 按状态标记 retryable，不转发任意 `detail`）与未捕获异常 500 处理器（`INTERNAL_ERROR`，仅记录 request_id 与异常类型，不回显内部堆栈/消息/密钥，retryable=true）；非法 `X-Request-ID` 落回随机 UUID 且不回显。
+  - **业务 Span 存储与独立 Span Writer**：
+    - `backend/migrations/versions/0006_observe_spans.py`：新增 `observe` schema 与按 `start_time` 月 RANGE 分区的 `observe.spans`（含当前月/下月分区与 `spans_default` 默认分区；`(start_time, trace_id, span_id)` 主键、trace/run/tenant 索引；trace/span 十六进制格式、时间、状态、JSON 类型约束；append-only）。要求集群已有 `cm_span_writer` 角色；仅授予该角色 `USAGE` + `SELECT/INSERT`，撤销 UPDATE/DELETE/TRUNCATE/CREATE，`cm_app` 对 `observe` 无任何权限。
+    - `backend/app/observability/spans.py`：OTLP/HTTP protobuf 与 JSON（OTLP JSON hex traceId/spanId 转换）解析；校验 trace/span/parent/link 长度、时间范围、span 数量上限；提取 `service.name`/scope/kind/status/events/links，提取 `cm.tenant_id`/`cm.run_id` 列；递归脱敏凭证/对话/地址/工具载荷并为字符串/集合设上限；`SpanStore`（独立 writer/query pool，幂等 `ON CONFLICT DO NOTHING`、按 trace 查询、最近列表、计数）；`create_span_writer_pool` 复用 psycopg 异步池模式（min/max 1–4、有界 timeout、独立角色）。
+    - `backend/app/observability/span_writer.py`：独立 FastAPI 应用 `create_span_writer_app`（OTLP HTTP `POST /v1/traces`，protobuf/JSON 响应与 `partialSuccess.rejectedSpans`；`GET /health/live`、`/health/ready`、`/internal/stats`；请求体上限 413、非法负载 400）。`SpanWriterRuntime` 使用有界内存队列 + 单 worker 批量写库 + 独立 psycopg 池；队列满非阻塞拒绝并计数，写库失败丢弃该批并累计 `write_failures/failed_spans/dropped_spans`，不阻塞业务请求；统计 persisted/duplicate/processed/received/dropped 分开计数。
+    - `backend/app/observability/telemetry.py`：可选 API OTel SDK 中间件 `ApiTelemetry`（默认 `TELEMETRY_ENABLED=false`；启用后 BatchSpanProcessor + OTLP HTTP exporter，绕过环境 HTTP_PROXY；记录 SERVER span 的 method/path/request_id/route/status；导出异步有界，Collector/Writer 离线不阻塞业务请求；lifespan 结束有界 flush/关闭）。
+    - `backend/app/main.py`：lifespan 初始化并关闭可选 telemetry（默认关闭）；把 HTTP 中间件接入 server span；保留 live/ready 与既有启动流程。
+    - `backend/app/core/config.py`：新增 `SPAN_WRITER_HOST/PORT/DB_*`、独立 `SPAN_WRITER_DB_USER=cm_span_writer` / `SPAN_WRITER_DB_PASSWORD`、池/队列/批量/超时/请求体上限和 `TELEMETRY_ENABLED`/`OTEL_EXPORTER_OTLP_ENDPOINT`/`OTEL_SERVICE_NAME` 配置；校验 writer 池范围与 writer 角色不得等于 `PG_USER`；`span_writer_conninfo()` 为 SecretStr 派生且不打印。
+    - `scripts/span_writer.py`：独立 Span Writer 启动脚本（`--env-file`/`--host`/`--port`，Windows 使用 SelectorEventLoop；只打印 host/port/role/池上限，不打印密码）；`scripts/query_spans.py`：通过只读 writer 角色查询 trace/最近 span 的 CLI，输出脱敏 JSON，不打印凭据。
+  - **Infra 接线（保留既有值）**：
+    - `infra/init/postgres/init-postgres.sh`：幂等创建/验证 `cm_span_writer` 登录角色（`NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`，`statement_timeout=5s`）并授予 `commercemind` CONNECT/TEMPORARY；既有角色/密码不重置。
+    - `infra/compose.yaml`：`postgres-init` 注入 `SPAN_WRITER_DB*`；`otel-collector` 注入 `SPAN_WRITER_OTLP_ENDPOINT`（默认 `http://host.docker.internal:4319`）并增加 `host.docker.internal:host-gateway`。
+    - `infra/config/otel/config.yaml`：去掉 debug exporter（避免日志泄露完整 Span 载荷）；traces pipeline 改为 `otlp → memory_limiter,batch → otlphttp/span_writer`，超时 2s、无压缩、发送队列 256（1 consumer）、重试 `max_elapsed_time=10s`。
+    - `infra/.env.example`：新增 `SPAN_WRITER_DB=commercemind`、`SPAN_WRITER_DB_USER=cm_span_writer`、`SPAN_WRITER_DB_PASSWORD=` 空占位。`infra/.env` 与 `infra/.env.test`（本地忽略）分别追加独立随机 64-hex `SPAN_WRITER_DB_PASSWORD` 与 user，未输出/轮换既有密钥；`infra/scripts/gen-env.py` 加入新密钥生成列表，`infra/scripts/verify.sh` 的隔离/配置检查纳入新变量。`infra/scripts/verify.sh` 未在本轮整体重跑。
+  - **CI**：新增 `.github/workflows/ci.yml`（push/PR；`permissions: contents: read`；`backend-unit`：Python 3.12 + `backend/requirements.lock` + `pytest tests/unit` 并上传 JUnit；`frontend`：Node 22 + corepack + `pnpm install --frozen-lockfile` + http-client/consumer typecheck/test + consumer build；无 `continue-on-error`、无 secrets）。
+  - **依赖**：`backend/pyproject.toml`/`backend/requirements.lock` 新增并锁定 `opentelemetry-api==1.46.2`、`opentelemetry-sdk==1.46.2`、`opentelemetry-proto==1.46.2`、`opentelemetry-exporter-otlp-proto-http==1.46.2` 及传递包（protobuf 7.37.1、googleapis-common-protos、opentelemetry-semantic-conventions 等）；`pip check` 无冲突。
+  - **测试与验收映射**：
+    - 单元 `tests/unit/test_error_responses.py`（5 项）：404/405/非法 request_id+422/未捕获 500 脱敏/任意 HTTPException 不转发 detail。
+    - 单元 `tests/unit/test_observability.py`（6 项）：OTLP protobuf 字段/父子 span/事件/脱敏/tenant/run/长文本截断；OTLP JSON hex ids；非法 payload/媒体类型/时间/空名拒绝；嵌套脱敏与集合上限；Writer 队列有界非阻塞统计；telemetry 默认关闭与离线构造/关闭不抛错。
+    - 单元 `tests/unit/test_ci_contract.py`（2 项）：CI 工作流后端/前端命令与安全约束；Collector 配置限定有界队列/重试并移除 debug exporter。
+    - 集成 `tests/integration/test_m0_03_span_writer.py`（5 项，隔离 `cmh_local` 临时库）：分区表/角色权限/越权 UPDATE/DELETE/DDL/业务表拒绝；真实 OTel SDK OTLP protobuf → Span Writer → PG、trace 查询/脱敏/统计/JSON OTLP/重复幂等/400/413/CLI 查询；Writer 表锁+队列满 partialSuccess 快速返回，业务 `/health/ready` 与登录不受影响、写权限撤销时批次丢弃仍不影响业务且在授权恢复后继续持久化；API telemetry 中间件真实 span 入库与 Collector 离线请求/关闭耗时受限；真实临时 OTel Collector 容器（仓库 config.yaml，经 host.docker.internal）→ Span Writer 子进程 → PG 的全链路，验证 trace/span/kind/status/service/run/脱敏，容器用完删除。
+    - `scripts/verify.py`：新增 M0-03 fullstack 映射（22 个测试文件/项，`min_tests=340`、`backend_min_tests=295`、`frontend_min_tests=48`、后端超时 360s，含 M0-02/M1-03 回归与前端 48 项）。
+- **环境/迁移影响**：
+  - 运行环境安装 OpenTelemetry SDK/exporter 固定版本（conda `commercemind`）。
+  - `cmh_local` 集群已通过更新后的 `teststack.py up` / `postgres-init` 幂等创建 `cm_span_writer` 角色（既有角色/密码不变）；临时业务库均创建/删除，测试栈已停止，无运行中的 `cmh_local` 容器；临时 Collector 容器已删除；writer 子进程/端口 4319 已释放。
+  - `infra/.env` 与 `infra/.env.test` 仅追加新变量；`compose config --quiet`（cm_dev 全 profile 与 cmh_local core 测试覆盖）通过；`otelcol-contrib validate` 通过；`gen-env.py --check --test-only` 通过（102 keys/23 non-empty secrets）。
+  - **未改动/未重启共享 `cm_dev`**：18 个常驻容器保持运行；未重启 `cm_dev-otel-collector-1`（其进程仍使用旧挂载配置，需下次按需重启才加载新 config）；`cm_dev` 的 postgres 尚未执行新版 init，因此 `cm_dev` 集群未创建 `cm_span_writer` 角色、业务库未应用迁移 `0002`–`0006`（与既有边界一致）。
+  - 未输出/写入任何真实密钥；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持。
+- **验证**：
+  1. `D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-212213-m0-03/doctor.json`、`doctor.exit`。
+  2. `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M0-03 --run-id 20261221-212213-m0-03` → exit 0；**347/347 通过**（后端 pytest 299 = 287 单元 + 12 集成；前端 48 = http-client 12 + consumer 36；类型检查、生产构建通过；0 跳过；总耗时 76.951s，pytest 66.687s）。证据：`.harness/runs/20261221-212213-m0-03/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`、`commands.log`。
+  3. 回归：`CMH_TEST_STACK=1 ... pytest tests/integration/test_m4_04_chat_sse.py tests/unit/test_chat_stream.py -q` → **8/8 通过**（26.39s），确认错误响应重构未破坏 M4-04 chat SSE 契约。证据：`.harness/runs/20261221-212213-m0-03/m4-04-regression.txt`、`m4-04-regression-junit.xml`。
+  4. `otelcol-contrib validate --config=/etc/otelcol/config.yaml` → exit 0；`docker compose config --quiet`（cm_dev 与 cmh_local test override）→ 均 exit 0。证据：`otel-config-validate.txt`、`compose-config-check.txt`。
+- **证据**：`.harness/runs/20261221-212213-m0-03/`；`.github/workflows/ci.yml`；`backend/app/api/errors.py`、`backend/app/observability/*`、`backend/migrations/versions/0006_observe_spans.py`、`scripts/span_writer.py`、`scripts/query_spans.py`、`infra/config/otel/config.yaml`、`infra/init/postgres/init-postgres.sh`、`tests/integration/test_m0_03_span_writer.py`、`tests/unit/test_{error_responses,observability,ci_contract}.py`。
+- **遗留与风险 / 未执行项**：
+  - **CI 工作流未在 GitHub 托管 runner 实际触发**；已做静态契约测试并在本地执行等价的后端全量单测与前端 typecheck/test/build。
+  - **共享 `cm_dev` 未加载新配置**：为保留既有运行服务约定未重启 `cm_dev-otel-collector-1`、未执行新版 postgres-init；需在允许维护窗口时重跑 `postgres-init`（幂等创建 `cm_span_writer`）并重启 otel-collector 加载 `otlphttp/span_writer`，再在可写业务库应用 `0006` 后启动常驻 `scripts/span_writer.py`（当前需手工运行，尚未作为 Compose 长驻服务部署，仓库暂无后端自定义镜像）。
+  - 完整 **F15**（Langfuse/Loki/Span 库离线缓冲、告警、补齐与丢弃计数、恢复后补写）按要求留在 **M5-02**；本任务只验证 Writer 有界队列/故障隔离与真实 OTLP→Collector→Writer→PG 主链路。
+  - 未运行真实 Langfuse Trace、真实 LLM/费用 Span、多进程/高并发长时间压测；API telemetry 默认关闭，启用时仅验证基础 HTTP SERVER span 与 Collector 离线隔离，尚未在各业务节点（run/tool/model/index）埋点。
+  - `observe.spans` 权限仅允许 writer 角色 SELECT/INSERT；平台端按权限查询（`GET /traces/{id}`/平台 UI）在 M5-02 接入，本轮查询使用 `SpanStore`/`query_spans.py`。
+  - 既有 `INF-01` Langfuse 真实 Trace 写入待验证项保留；`cm_dev` 业务库仍未应用 `0002`–`0006`。
+- **下一步**：`M0-05`（异步 Redis、SingleFlight、熔断）依赖 M0-03 已满足；也可按依赖并行推进 `M2-02`（Outbox 与 Kafka 消费，F10）、`M3-01`、`M4-01`。复验命令：
+  `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M0-03`

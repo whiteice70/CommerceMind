@@ -59,6 +59,33 @@ class Settings(BaseSettings):
     checkpoint_pool_timeout_sec: float = Field(default=5.0, gt=0)
     checkpoint_connect_timeout_sec: int = Field(default=5, ge=1, le=60)
 
+    # Dedicated OTLP Span Writer role and bounded queue/pool. It never uses
+    # the business cm_app engine; failures stay isolated from request pools.
+    span_writer_host: str = "127.0.0.1"
+    span_writer_port: int = Field(default=4319, ge=1, le=65535)
+    span_writer_db_host: str = "postgres"
+    span_writer_db_port: int = Field(default=5432, ge=1, le=65535)
+    span_writer_db: str = "commercemind"
+    span_writer_db_user: str = "cm_span_writer"
+    span_writer_db_password: SecretStr = SecretStr("")
+    span_writer_pool_min_size: int = Field(default=1, ge=1, le=4)
+    span_writer_pool_max_size: int = Field(default=2, ge=1, le=4)
+    span_writer_pool_timeout_sec: float = Field(default=2.0, gt=0, le=30)
+    span_writer_connect_timeout_sec: int = Field(default=5, ge=1, le=60)
+    span_writer_queue_size: int = Field(default=256, ge=1, le=10_000)
+    span_writer_batch_size: int = Field(default=64, ge=1, le=500)
+    span_writer_flush_interval_sec: float = Field(default=0.2, gt=0, le=5)
+    span_writer_max_body_bytes: int = Field(
+        default=2_000_000, ge=1024, le=32_000_000
+    )
+
+    # OpenTelemetry SDK -> Collector -> Span Writer. Disabled by default so
+    # unit tests never attempt network export.
+    telemetry_enabled: bool = False
+    otel_exporter_otlp_endpoint: str = "http://127.0.0.1:4318"
+    otel_service_name: str = "commercemind-api"
+    otel_exporter_timeout_sec: float = Field(default=2.0, gt=0, le=30)
+
     # Legacy aliases kept for application compatibility. Conflicts with the
     # primary CHECKPOINT_* variables refuse startup without printing values.
     checkpoint_db_name: str | None = None
@@ -108,6 +135,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 "CHECKPOINT_DB_USER must differ from CHECKPOINT_MIGRATOR_USER"
             )
+        if self.span_writer_pool_min_size > self.span_writer_pool_max_size:
+            raise ValueError(
+                "SPAN_WRITER_POOL_MIN_SIZE must not exceed SPAN_WRITER_POOL_MAX_SIZE"
+            )
+        if self.span_writer_db_user == self.pg_user:
+            raise ValueError("SPAN_WRITER_DB_USER must differ from PG_USER")
         return self
 
     def sqlalchemy_url(self) -> URL:
@@ -162,6 +195,22 @@ class Settings(BaseSettings):
             port=self.checkpoint_db_port,
             dbname=self.checkpoint_db,
             user=self.checkpoint_migrator_user,
+            password=password,
+        )
+
+    def span_writer_conninfo(self) -> str:
+        """psycopg conninfo for the dedicated Span Writer role.
+
+        Never log or serialize the returned string: it contains the password.
+        """
+        password = self.span_writer_db_password.get_secret_value()
+        if not password:
+            raise ValueError("SPAN_WRITER_DB_PASSWORD is not configured")
+        return _checkpoint_conninfo(
+            host=self.span_writer_db_host,
+            port=self.span_writer_db_port,
+            dbname=self.span_writer_db,
+            user=self.span_writer_db_user,
             password=password,
         )
 

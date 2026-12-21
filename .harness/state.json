@@ -30,7 +30,7 @@
     "M0-01": {
       "status": "passed",
       "run_id": "20261221-172015-m0-01",
-      "base_revision": "no-git; initial workspace contained infra/ and V2.6.1 docs; see .harness/runs/20261221-172015-m0-01/baseline-files.txt",
+      "base_revision": "no-git at round start; repo initialized and M0-01 pushed to origin/main in 2601301",
       "changed_paths": [
         "AGENTS.md",
         ".gitignore",

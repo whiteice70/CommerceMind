@@ -5,7 +5,7 @@
 - **任务与轮次**：`M0-01` / `20261221-172015-m0-01` / 2026-12-21 17:20:15 +08:00
 - **前置复核**：`INF-01` 已有验收回执 `infra/reports/acceptance-cm_dev-latest.md`（2026-12-20 23:49 版，86 通过 / 0 失败 / 2 未执行）；当前 `cm_dev` 18 常驻容器运行中、4 个一次性 init 容器 `Exited (0)`；未修改 `infra/`、`.env`、容器或数据卷。
 - **状态**：`passed`
-- **基线**：无 Git 仓库（`git status` 返回 not a git repository），按 Harness 第 02 节记录目录快照：`.harness/runs/20261221-172015-m0-01/baseline-files.txt`、`baseline.md`。开工前工作区仅 `infra/`、本轮复制的 `docs/` 三份 V2.6.1 文档与 `.workbuddy/`；无应用代码/测试/验证脚本。未发现 `cm_mvp` 目录或容器。
+- **基线**：本轮开始时无 Git 仓库（`git status` 返回 not a git repository），按 Harness 第 02 节记录目录快照：`.harness/runs/20261221-172015-m0-01/baseline-files.txt`、`baseline.md`。开工前工作区仅 `infra/`、本轮复制的 `docs/` 三份 V2.6.1 文档与 `.workbuddy/`；无应用代码/测试/验证脚本。未发现 `cm_mvp` 目录或容器。
 - **实际修改**：
   - `AGENTS.md`、`.gitignore`
   - `docs/CommerceMind-Design-v2.6.1.md`、`docs/CommerceMind-Harness-v2.6.1.md`、`docs/CommerceMind-Tasks-v2.6.1.json`（从用户提供文件复制）
@@ -24,7 +24,7 @@
 - **遗留与风险 / 未执行项**：
   - 未连接真实 PostgreSQL/Redis/Kafka/Milvus/ES/Neo4j/模型或浏览器；M0-01 范围不要求。
   - `INF-01` 原有未验证项保留：Langfuse 真实 Trace 写入、Span 业务落库。
-  - 工作区没有 Git 仓库（用户消息提到已拉 GitHub 仓库，但现场无 `.git`）；未执行 `git commit`，无 Git diff 可用，仅记录文件基线。
+  - 本轮开始时无 Git 仓库（现场无 `.git`）；M0-01 完成后已初始化 Git，提交 `2601301` 并推送到 `https://github.com/whiteice70/CommerceMind` 的 `main`。
   - `.harness/runs/` 已在 `.gitignore` 中排除。
   - 用户提供的 DeepSeek API Key 未写入任何文件/日志/状态；后续需要真实调用时必须先完成配置注入与授权开关，本轮保持禁用。
 - **环境/进程**：未启动/停止任何 Docker 容器，未修改 `infra`；`cm_dev` 容器保持既有运行状态；测试只写入临时目录与本 run 证据目录。

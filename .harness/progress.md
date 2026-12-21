@@ -102,3 +102,40 @@
 - **环境/进程**：未启动/停止任何 Docker 容器；未修改 `cm_dev`、`cmh_local` 数据或卷；新增前端构建仅在 `frontend/` 下产生被忽略的 `node_modules`、`dist`。
 - **下一步**：`M1-01`（租户、成员、RLS）前置 `M0-02` 已通过，按 Demo A 最短依赖路径建议下一项做 `M1-01`；`M0-03`（错误响应、CI、OTLP 到业务 Span Writer）也已满足前置，可后续安排。复验 M0-04：
   `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M0-04`
+
+## 2026-12-21 18:00 (GMT+8) — M1-01 / 20261221-180025-m1-01
+
+- **任务与轮次**：`M1-01` 租户、成员、RLS / `20261221-180025-m1-01`（F17 独立验收轮次 `20261221-180025-m1-01-f17`）/ 2026-12-21 18:00:25 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-04` 均为 passed；`infra/`、`.env`、`.env.test`、`cm_dev` 容器/卷与数据库未改动；`cmh_local-postgres-1` 原为 `Exited (0)`，测试夹具启动隔离库后已停止。`HEAD=8c987dd`，开工时工作树干净。
+- **状态**：`passed`
+- **基线**：`8c987dd`（`main`，工作树在本轮改动前干净）。
+- **实际修改**：
+  - `backend/migrations/versions/0002_iam_tenants_members_rls.py`：新增 `iam` schema；创建 `iam.tenants`、`iam.users`、`iam.memberships`、`iam.security_events`；对 `tenants`/`memberships`/`users` 启用并 `FORCE ROW LEVEL SECURITY`；策略基于 `iam.current_tenant_id()`（事务内 `app.tenant_id`，缺失返回 NULL、非法 UUID 直接报错）；成员表读写均带 `WITH CHECK`；`users` 仅当前租户成员可见、仅可 UPDATE，无 INSERT/DELETE 授权；`security_events` 不对 `cm_app` 开放直接读写，只能通过 `SECURITY DEFINER` 函数 `iam.record_security_event(...)` 写入脱敏事件；`iam` schema 对 `cm_app` 仅授予 USAGE 及必要表/函数权限，并设置后续表/序列/函数默认权限；`downgrade()` 按对象逆序清理。
+  - `backend/app/iam/tenant.py`：`TenantContext`、`TenantContextError`（`TENANT_CONTEXT_MISSING` / `TENANT_CONTEXT_INVALID`）、`build_tenant_context` UUID 校验、`apply_tenant_context`/`clear_tenant_context` 使用参数化 `set_config(..., true)` 绑定事务级 `app.tenant_id`/`app.user_id`、`get_current_tenant_id`。
+  - `backend/app/iam/audit.py`：`record_security_event` 调用 `iam.record_security_event`，只记录事件类型、原因、request_id、租户/成员 UUID，不写 prompt/载荷/凭证。
+  - `backend/app/iam/guard.py`：`TenantGuard.require_context` 在缺失或非法上下文时先用独立短事务记录 `tenant_context_rejected` 安全事件再抛出异常（记录失败不掩盖原始拒绝）；`record_write_rejected` 记录 `tenant_write_rejected`。
+  - `backend/app/iam/repository.py`：`list_current_tenant`、`list_current_members`、`add_member`，均要求当前事务上下文并把 `tenant_id` 绑定为当前租户，RLS 作为最终边界。
+  - `backend/app/iam/__init__.py`：导出上述接口。
+  - `scripts/verify.py`：新增 M1-01 映射与 `FAULT_SPECS["F17"]`，支持 `verify.py --fault F17` 的三阶段故障验收并生成独立报告；未知 task/fault 仍返回退出码 2。
+  - `tests/integration/conftest.py`：抽出共享 `isolated_test_env` 会话夹具；`tests/integration/test_m0_02_database.py` 改为动态读取 Alembic head（不再硬编码 `0001_baseline`），移除重复夹具。
+  - `tests/unit/test_tenant_context.py`（10 个用例）、`tests/integration/test_m1_01_tenants_rls.py`（6 个用例，含 F17 正常/注入/恢复）。
+  - `.harness/state.json`、`.harness/progress.md`。
+- **环境/迁移影响**：未新增 Python/Node 依赖，未修改 `infra/`、`.env` 或数据卷。新增迁移 `0002_iam_tenants_members_rls`，仅作用于隔离测试临时库与后续部署；当前 `cm_dev` 业务库 `commercemind` 未执行该迁移，未重置任何数据库。
+- **验证**：
+  1. `D://conda3//envs//commercemind//python.exe scripts\doctor.py --target core --json` → exit 0；4 项必检 PASS。证据：`.harness/runs/20261221-180025-m1-01/doctor.json`、`doctor.exit`。
+  2. `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-01 --run-id 20261221-180025-m1-01` → exit 0；`tests=37, passed=37, failed=0, errors=0, skipped=0, duration≈38s`。覆盖：29 个单元测试（含 10 个租户上下文用例）、M0-02 集成回归 1 项、M1-01 集成 7 项（6 个功能/边界用例 + F17）。
+     - 功能/边界用例：迁移 head 与 RLS 强制标志；缺上下文三表均返回 0 行且写入被 `42501` 拒绝、`cm_app` 不能直接读 `security_events`；TenantGuard 缺失/非法上下文拒绝并落库 `tenant_context_rejected`；同一 `AsyncConnection`（同一 `pg_backend_pid`）在同一物理连接上 A→B→A 交替读取各自租户/成员/用户且上一事务上下文不泄漏；跨店 UPDATE/DELETE 影响 0 行、跨店成员 INSERT 被 `42501` 拒绝、合法成员写入成功并产生 `tenant_write_rejected` 事件；仓储读取按当前上下文过滤，缺上下文返回 `TENANT_CONTEXT_MISSING`。
+  3. `D://conda3//envs//commercemind//python.exe scripts\verify.py --fault F17 --run-id 20261221-180025-m1-01-f17` → exit 0；`tests=1, passed=1, failed=0, skipped=0`。正常基线 → 注入缺失上下文（guard 拒绝并记录 `tenant_context_rejected`）与跨店写入（RLS `42501`、记录 `tenant_write_rejected`、管理视角确认数据未变）→ 恢复后双店读取正常、2 条安全事件保留。证据：`.harness/runs/20261221-180025-m1-01-f17/report.md`、`report.json`、`junit.xml`、`pytest-output.txt`。
+  4. 回归复验：`scripts\verify.py --task M0-02 --run-id 20261221-180125-m0-02-r2` → exit 0；`tests=20, passed=20, failed=0, skipped=0`（空库升到新 head、`commerce` schema 仅 `alembic_version`、ready 200/503 保持）。证据：`.harness/runs/20261221-180125-m0-02-r2/`。
+  5. 所有临时测试数据库在测试 `finally` 中删除；`cmh_local` 测试栈由夹具停止，数据卷保留；`cm_dev` 未操作。
+- **证据**：`.harness/runs/20261221-180025-m1-01/`、`.harness/runs/20261221-180025-m1-01-f17/`、`.harness/runs/20261221-180125-m0-02-r2/`；`backend/migrations/versions/0002_iam_tenants_members_rls.py`；`backend/app/iam/`；`tests/integration/test_m1_01_tenants_rls.py`；`tests/unit/test_tenant_context.py`。
+- **遗留与风险 / 未执行项**：
+  - F17 本轮仅覆盖数据库事务租户上下文、成员与安全事件路径；模型上下文、缓存、检索候选与订单归属层的跨店隔离按设计由 M4/M6 等后续任务扩展复验。
+  - 尚未实现登录/注册、密码哈希、JWT、刷新轮换与 RBAC 接口（属 M1-02/M1-03）；`iam.users` 当前仅支持成员可见/更新，用户创建与凭证字段由 M1-02 迁移补充。
+  - 迁移尚未应用到 `cm_dev` 的 `commercemind` 业务库（本轮仅按任务在隔离测试库验证）；后续接入应用启动/部署流程时需按迁移流程执行，不得重置已有数据库。
+  - `INF-01` 原有待验证项保留：Langfuse 真实 Trace 写入、Span 业务落库。
+  - 用户提供的 DeepSeek API Key 未写入任何文件/日志/状态；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持不变。
+- **环境/进程**：未修改或停止任何 `cm_dev` 容器/卷；测试夹具启动并停止 `cmh_local-postgres-1`（卷 `cmh_local_pgdata` 保留）；所有临时库已删除。
+- **下一步**：`M1-02`（bcrypt、JWT、轮换、RBAC）前置 `M1-01` 已通过，按 Demo A 最短路径建议下一项做 `M1-02`。复验命令：
+  `D://conda3//envs//commercemind//python.exe scripts\verify.py --task M1-01`
+  `D://conda3//envs//commercemind//python.exe scripts\verify.py --fault F17`

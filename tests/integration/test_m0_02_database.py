@@ -2,73 +2,32 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 import secrets
 import subprocess
 import sys
 from pathlib import Path
 
 import asyncpg
-import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import create_app
 
 ROOT = Path(__file__).resolve().parents[2]
-TEST_ENV_FILE = ROOT / "infra" / ".env.test"
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("PG_TEST_PORT", "15432"))
 MIGRATOR = "cm_migrator"
 APP_USER = "cm_app"
 ADMIN = "cm_admin"
-BASELINE_REVISION = "0001_baseline"
 
 
-def _read_env(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
-        if match:
-            values[match.group(1)] = match.group(2)
-    return values
-
-
-def _run_teststack(action: str) -> None:
-    completed = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "teststack.py"), action],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=240,
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise AssertionError(
-            f"teststack {action} failed rc={completed.returncode}: "
-            f"{(completed.stdout + completed.stderr)[-800:]}"
-        )
-
-
-@pytest.fixture(scope="session")
-def isolated_test_env() -> dict[str, str]:
-    if os.environ.get("CMH_TEST_STACK") != "1":
-        pytest.skip("requires isolated cmh_local test stack (set CMH_TEST_STACK=1)")
-    assert TEST_ENV_FILE.exists(), "infra/.env.test is required for the isolated test stack"
-    env = _read_env(TEST_ENV_FILE)
-    assert env.get("COMPOSE_PROJECT_NAME") == "cmh_local"
-    assert env.get("APP_ENV") == "test"
-    assert env.get("PG_HOST") == "postgres"
-    for key in ("PG_ADMIN_PASSWORD", "PG_MIGRATOR_PASSWORD", "PG_APP_PASSWORD"):
-        assert env.get(key), f"{key} missing in infra/.env.test"
-    _run_teststack("up")
-    try:
-        yield env
-    finally:
-        _run_teststack("stop")
+def _head_revision() -> str:
+    script = ScriptDirectory.from_config(Config(str(ROOT / "backend" / "alembic.ini")))
+    heads = script.get_heads()
+    assert len(heads) == 1, f"expected a single alembic head, got {heads}"
+    return heads[0]
 
 
 async def _admin_conn(env: dict[str, str]) -> asyncpg.Connection:
@@ -167,6 +126,7 @@ def _run_alembic(env: dict[str, str], db_name: str, *args: str) -> subprocess.Co
 
 def test_empty_database_upgrades_to_head_and_ready_200(isolated_test_env, monkeypatch):
     db_name = f"cmh_m002_{secrets.token_hex(4)}"
+    expected_head = _head_revision()
     created = False
     try:
         initial_tables = asyncio.run(_create_empty_checkpoint_database(isolated_test_env, db_name))
@@ -175,15 +135,15 @@ def test_empty_database_upgrades_to_head_and_ready_200(isolated_test_env, monkey
 
         _run_alembic(isolated_test_env, db_name, "upgrade", "head")
         version, tables = asyncio.run(_read_migration_state(isolated_test_env, db_name))
-        assert version == BASELINE_REVISION
-        assert tables == 1, "only commerce.alembic_version should exist after baseline migration"
+        assert version == expected_head
+        assert tables == 1, "only commerce.alembic_version should exist in commerce schema after migration"
 
         # Re-running upgrade head must be a no-op and keep the same revision.
         _run_alembic(isolated_test_env, db_name, "upgrade", "head")
         version_again, tables_again = asyncio.run(
             _read_migration_state(isolated_test_env, db_name)
         )
-        assert version_again == BASELINE_REVISION
+        assert version_again == expected_head
         assert tables_again == 1
 
         for key in (

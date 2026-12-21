@@ -91,7 +91,7 @@
     },
     "M0-02": {
       "status": "passed",
-      "run_id": "20261221-173954-m0-02",
+      "run_id": "20261221-180125-m0-02-r2",
       "base_revision": "9747a3a",
       "changed_paths": [
         "backend/app/core/config.py",
@@ -121,36 +121,36 @@
           "passed": 4,
           "failed": 0,
           "skipped": 0,
-          "report": ".harness/runs/20261221-173954-m0-02/doctor.json",
+          "report": ".harness/runs/20261221-180125-m0-02-r2/doctor.json",
           "mode": "real-env"
         },
         {
-          "name": "verify_m0_02",
-          "command": "D://conda3//envs//commercemind//python.exe scripts//verify.py --task M0-02 --run-id 20261221-173954-m0-02",
+          "name": "verify_m0_02_reverified",
+          "command": "D://conda3//envs//commercemind//python.exe scripts//verify.py --task M0-02 --run-id 20261221-180125-m0-02-r2",
           "exit_code": 0,
           "passed": 20,
           "failed": 0,
           "skipped": 0,
-          "report": ".harness/runs/20261221-173954-m0-02/report.md",
+          "report": ".harness/runs/20261221-180125-m0-02-r2/report.md",
           "mode": "unit+integration"
         }
       ],
       "evidence": [
+        ".harness/runs/20261221-180125-m0-02-r2/report.md",
+        ".harness/runs/20261221-180125-m0-02-r2/report.json",
+        ".harness/runs/20261221-180125-m0-02-r2/junit.xml",
+        ".harness/runs/20261221-180125-m0-02-r2/pytest-output.txt",
+        ".harness/runs/20261221-180125-m0-02-r2/commands.log",
         ".harness/runs/20261221-173954-m0-02/report.md",
-        ".harness/runs/20261221-173954-m0-02/report.json",
-        ".harness/runs/20261221-173954-m0-02/junit.xml",
-        ".harness/runs/20261221-173954-m0-02/pytest-output.txt",
-        ".harness/runs/20261221-173954-m0-02/commands.log",
-        ".harness/runs/20261221-173954-m0-02/doctor.json",
-        ".harness/runs/20261221-173954-m0-02/teststack-status.txt",
         "backend/alembic.ini",
         "backend/migrations/versions/0001_baseline.py",
+        "backend/migrations/versions/0002_iam_tenants_members_rls.py",
         "deploy/compose.test.yaml",
         "scripts/teststack.py",
         "backend/requirements.lock"
       ],
       "blocker": null,
-      "next": "M0-04（Vue 工作区与共享 HTTP 客户端）与 M1-01（租户、成员、RLS）已满足前置；Demo A 最短路径下一步 M0-04。断库检查为不可达端口模拟，真实停止数据库容器的断库演练未执行。"
+      "next": "M1-01 完成后已按新 head 动态断言复验 20/20 通过；M0-02 交付验收保持通过。"
     },
     "M0-03": {
       "status": "pending",
@@ -249,14 +249,75 @@
       "next": "M1-01（租户、成员、RLS）已满足前置；M0-03（错误响应、CI、OTLP Span Writer）也可就绪。按 Demo A 最短路径下一步 M1-01。前端模拟 503 验证未连接真实后端、真实浏览器或 SSE。"
     },
     "M1-01": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261221-180025-m1-01",
+      "base_revision": "8c987dd",
+      "changed_paths": [
+        "backend/app/iam/__init__.py",
+        "backend/app/iam/audit.py",
+        "backend/app/iam/guard.py",
+        "backend/app/iam/repository.py",
+        "backend/app/iam/tenant.py",
+        "backend/migrations/versions/0002_iam_tenants_members_rls.py",
+        "tests/integration/conftest.py",
+        "tests/integration/test_m0_02_database.py",
+        "tests/integration/test_m1_01_tenants_rls.py",
+        "tests/unit/test_tenant_context.py",
+        "scripts/verify.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D://conda3//envs//commercemind//python.exe scripts//doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261221-180025-m1-01/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m1_01",
+          "command": "D://conda3//envs//commercemind//python.exe scripts//verify.py --task M1-01 --run-id 20261221-180025-m1-01",
+          "exit_code": 0,
+          "passed": 37,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261221-180025-m1-01/report.md",
+          "mode": "unit+integration"
+        },
+        {
+          "name": "fault_f17",
+          "command": "D://conda3//envs//commercemind//python.exe scripts//verify.py --fault F17 --run-id 20261221-180025-m1-01-f17",
+          "exit_code": 0,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261221-180025-m1-01-f17/report.md",
+          "mode": "integration+fault"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261221-180025-m1-01/report.md",
+        ".harness/runs/20261221-180025-m1-01/report.json",
+        ".harness/runs/20261221-180025-m1-01/junit.xml",
+        ".harness/runs/20261221-180025-m1-01/pytest-output.txt",
+        ".harness/runs/20261221-180025-m1-01/commands.log",
+        ".harness/runs/20261221-180025-m1-01-f17/report.md",
+        ".harness/runs/20261221-180025-m1-01-f17/report.json",
+        ".harness/runs/20261221-180025-m1-01-f17/junit.xml",
+        ".harness/runs/20261221-180025-m1-01-f17/pytest-output.txt",
+        "backend/migrations/versions/0002_iam_tenants_members_rls.py",
+        "backend/app/iam/tenant.py",
+        "backend/app/iam/guard.py",
+        "backend/app/iam/repository.py",
+        "tests/integration/test_m1_01_tenants_rls.py",
+        "tests/unit/test_tenant_context.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M0-02"
+      "next": "M1-02（bcrypt、JWT、轮换、RBAC）前置已满足；按 Demo A 最短路径下一步 M1-02。F17 本轮仅覆盖事务租户/成员/安全事件路径，模型、缓存、检索与订单层隔离由后续任务扩展。"
     },
     "M1-02": {
       "status": "pending",

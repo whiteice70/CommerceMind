@@ -84,6 +84,42 @@ TASK_SPECS: dict[str, dict] = {
             "错误展示由 Axios 适配器模拟 503 响应驱动共享 HTTP 客户端规范化链路；未连接真实后端、真实浏览器或 SSE，真实接口联调由后续任务验收",
         ],
     },
+    "M1-01": {
+        "title": "租户、成员、RLS",
+        "tests": [
+            "tests/unit/test_health.py",
+            "tests/unit/test_doctor.py",
+            "tests/unit/test_verify_contract.py",
+            "tests/unit/test_db_config.py",
+            "tests/unit/test_readiness.py",
+            "tests/unit/test_tenant_context.py",
+            "tests/integration/test_m0_02_database.py",
+            "tests/integration/test_m1_01_tenants_rls.py",
+        ],
+        "min_tests": 34,
+        "mode": "unit+integration",
+        "env": {"CMH_TEST_STACK": "1"},
+        "boundaries": [
+            "真实执行：pytest 单元测试 + 隔离 cmh_local PostgreSQL（127.0.0.1:15432）新建临时库 Alembic 升 head、cm_app 强制 RLS、同一连接双店交替与 F17 安全事件落库",
+            "F17 仅验证数据库事务租户上下文与成员/安全事件路径；模型、缓存、检索与订单层跨店隔离由后续任务验收；未验证真实浏览器/SSE",
+        ],
+    },
+}
+
+FAULT_SPECS: dict[str, dict] = {
+    "F17": {
+        "title": "F17 缺失租户上下文或跨店写入：正常/注入/恢复",
+        "tests": [
+            "tests/integration/test_m1_01_tenants_rls.py::test_fault_f17_normal_injection_recovery",
+        ],
+        "min_tests": 1,
+        "mode": "integration+fault",
+        "env": {"CMH_TEST_STACK": "1"},
+        "boundaries": [
+            "真实执行隔离 cmh_local PostgreSQL 临时库：正常基线、注入缺失上下文与跨店成员写入、恢复后双店读取复验",
+            "故障注入位于数据库事务租户上下文与成员写入路径；模型、缓存与检索层 F17 由后续任务扩展验证",
+        ],
+    },
 }
 
 
@@ -598,18 +634,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
 
-    if args.task is None:
-        label = f"--fault {args.fault}" if args.fault else f"--stage {args.stage}"
-        print(f"ERROR: no verification mapping for {label} in current baseline", file=sys.stderr)
+    if args.task is None and args.fault is None and args.stage is None:
+        parser.error("one of --task, --fault or --stage is required")
+
+    if args.task is not None:
+        target_id = args.task
+        spec = TASK_SPECS.get(args.task)
+        missing_label = f"task {args.task}"
+    elif args.fault is not None:
+        target_id = args.fault
+        spec = FAULT_SPECS.get(args.fault)
+        missing_label = f"fault {args.fault}"
+    else:
+        print(
+            f"ERROR: no verification mapping for --stage {args.stage} in current baseline",
+            file=sys.stderr,
+        )
         return 2
 
-    spec = TASK_SPECS.get(args.task)
     if spec is None:
-        print(f"ERROR: no verification mapping for task {args.task}", file=sys.stderr)
+        print(
+            f"ERROR: no verification mapping for {missing_label}",
+            file=sys.stderr,
+        )
         return 2
 
+    default_suffix = target_id.lower()
     run_id = args.run_id or (
-        datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + args.task.lower()
+        datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + default_suffix
     )
     if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id):
         print("ERROR: run-id must contain only letters, digits, dot, underscore or dash", file=sys.stderr)
@@ -617,8 +669,8 @@ def main(argv: list[str] | None = None) -> int:
     run_dir = RUNS_DIR / run_id
 
     if spec.get("runner") == "frontend":
-        result = run_frontend_task(args.task, spec, run_dir)
-        report = _write_frontend_evidence(args.task, spec, run_id, run_dir, result)
+        result = run_frontend_task(target_id, spec, run_dir)
+        report = _write_frontend_evidence(target_id, spec, run_id, run_dir, result)
     else:
         result = run_pytest(
             spec["tests"],
@@ -626,7 +678,7 @@ def main(argv: list[str] | None = None) -> int:
             min_tests=spec["min_tests"],
             extra_env=spec.get("env"),
         )
-        report = _write_evidence(args.task, spec, run_id, run_dir, result)
+        report = _write_evidence(target_id, spec, run_id, run_dir, result)
 
     if args.as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -634,7 +686,7 @@ def main(argv: list[str] | None = None) -> int:
         mark = "PASS" if result["passed"] else "FAIL"
         counts = report["counts"]
         print(
-            f"[{mark}] {args.task} {spec['title']} - "
+            f"[{mark}] {target_id} {spec['title']} - "
             f"tests={counts['tests']} passed={counts['passed']} failed={counts['failed']} "
             f"errors={counts['errors']} skipped={counts['skipped']}"
         )

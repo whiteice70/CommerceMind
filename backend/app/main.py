@@ -14,7 +14,7 @@ from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.errors import install_error_handlers
 from app.agent import build_guide_graph, open_checkpoint_runtime
-from app.commerce import ProductBatchService
+from app.commerce import ProductBatchService, ProductDetailCache
 from app.core.config import Settings, get_settings
 from app.observability import ApiTelemetry
 from app.iam import (
@@ -72,6 +72,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.token_service = None
         app.state.telemetry = ApiTelemetry(active_settings)
         app.state.cache = AsyncRedisCache.from_settings(active_settings)
+        app.state.product_detail_cache = ProductDetailCache(
+            session_factory,
+            app.state.cache,
+            env=active_settings.app_env,
+        )
         try:
             checkpoint_runtime = await open_checkpoint_runtime(active_settings)
             app.state.checkpoint_runtime = checkpoint_runtime

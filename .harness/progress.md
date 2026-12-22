@@ -606,3 +606,22 @@
   4. `verify.py --fault F12 --run-id 20261222-103500-f12` → exit 0；**1/1 通过**（约 39.2s）。
 - **边界与遗留**：两个目标为独立测试目标表，真实 ES/Milvus 与 A23 真实索引复验在 M3-06；Celery Beat/Flower/Kafka 消费者常驻服务尚未部署，Beat 扫描函数与周期配置已提供；死信仅有状态与 replay 函数，无管理 API；未验证多 Worker 高并发/长稳压测/集群高可用；共享 `cm_dev` 未应用 0008；冻结 `MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0`；测试栈已停止且卷保留。
 - **下一步**：`M2-04`（商品版本与静态缓存，依赖 M2-03、M0-05；F10/F12）复验：`verify.py --task M2-03`、`--fault F11`、`--fault F12`。
+
+## 2026-12-22 10:47 (GMT+8) — M2-04 / 20261222-104019-m2-04
+
+- **任务与轮次**：`M2-04` 商品版本与静态缓存（验收：旧回填不能污染新键，涨价缺货立即生效）/ `20261222-104019-m2-04` / 2026-12-22 10:40:19 +08:00
+- **前置复核**：`M2-03` 与 `M0-05` 均已 passed；开工前 `origin/main=6431226` 已推送成功；未改共享 `cm_dev` 与数据卷，未改 `cm_mvp`。
+- **状态**：`passed`
+- **实际修改**：
+  - `backend/app/commerce/product_cache.py`：`ProductDetailCache` 版本化商品静态详情缓存；键 `build_product_static_key(env,tenant,kind,version,scope={sku_id})`，TTL=600s；静态载荷仅含 version/sku_id/title/category/currency/memory_gb/attributes。每次读取先主库校验有效成员/租户/用户并取实时价格、库存、状态、版本；Redis 仅提供静态字段，响应覆写实时字段；加载前后重读权威版本，版本变化重试并最终返回最新；撤权拒绝优先于缓存命中；载荷严格校验（字段/类型/版本）失败视为 miss 并回源覆盖。
+  - `backend/app/commerce/catalog.py`：新增 `DeleteResult` 与 `delete_product`（运营/租户管理员权；同事务将商品置 inactive、递增版本、写 `workers.product_tombstones`、写单条 `product.deleted` Outbox；重复删除幂等返回原版本且不新增事件）；`get_product`/`search_products` 均排除墓碑；新增 `ProductDetailCache` 导出。
+  - `backend/app/infrastructure/cache.py`：`get_or_load` 支持可选 `validate` 回调，命中但载荷无效按 MISS 统计并回源重写。
+  - `backend/app/main.py`：lifespan 将 `ProductDetailCache` 绑定到 `app.state.product_detail_cache`，复用共享缓存连接池。
+  - 测试：`tests/unit/test_product_cache.py`（2 项）；`tests/integration/test_m2_04_product_static_cache.py`（4 项，真实隔离 PostgreSQL + 真实 Redis）：实时价格/库存覆盖与版本键、TTL、损坏载荷修复；延迟旧回填只写旧键、当前键保持新值且旧请求也返回最新；撤权即使缓存命中仍拒绝且不增加命中；重复删除墓碑/单事件/旧键不可达/购买校验拒绝。`scripts/verify.py` 新增 M2-04 映射并将 M2-04 F12 删除缓存测试加入 F12（2 项）；F10 沿用真实 Kafka 故障回归。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0，4/4 PASS（`.harness/runs/20261222-104019-m2-04/doctor.json`）。
+  2. `verify.py --task M2-04 --run-id 20261222-104019-m2-04` → exit 0；**378/378 通过**（0 失败/0 跳过，耗时约 223.8s）。
+  3. `verify.py --fault F10 --run-id 20261222-104400-f10` → exit 0；**1/1 通过**（耗时约 35.6s）。
+  4. `verify.py --fault F12 --run-id 20261222-104500-f12` → exit 0；**2/2 通过**（耗时约 42.4s）。
+- **边界与遗留**：仅商品静态详情；搜索候选缓存、公开 FAQ、向量复用、目录/索引就绪判断留给 M3-06/M4-05；未接真实 ES/Milvus、Kafka 消费者常驻服务；未验证跨进程/高并发/Redis 集群高可用；共享 `cm_dev` 未应用新代码与 0008；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持；测试栈已停止且卷保留。
+- **下一步**：按依赖顺序 `M3-02`（BGE-M3 与 Milvus，依赖 M2-03）或 `M3-01`/`M4-01`；复验：`verify.py --task M2-04`、`--fault F10`、`--fault F12`。

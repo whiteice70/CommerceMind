@@ -426,6 +426,7 @@ class AsyncRedisCache:
         *,
         ttl_seconds: int,
         authorize: Callable[[], Awaitable[bool]] | None = None,
+        validate: Callable[[Any], bool] | None = None,
     ) -> T:
         """Return a cached value or a coalesced bounded origin load.
 
@@ -451,8 +452,18 @@ class AsyncRedisCache:
 
         read_status, cached = await self._read(key)
         if read_status == "hit":
-            self._stats.hits += 1
-            return cached
+            if validate is not None:
+                try:
+                    valid = bool(validate(cached))
+                except Exception:  # noqa: BLE001 - invalid cache entry is a miss
+                    valid = False
+                if valid:
+                    self._stats.hits += 1
+                    return cached
+                read_status = "miss"
+            else:
+                self._stats.hits += 1
+                return cached
         if read_status == "miss":
             self._stats.misses += 1
         elif read_status == "error":

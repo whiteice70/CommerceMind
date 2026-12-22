@@ -1200,14 +1200,79 @@
       "next": "M2-04（商品版本与静态缓存，依赖 M2-03、M0-05；F10/F12）已满足前置；M3-01、M4-01 可并行。复验：scripts/verify.py --task M2-03；--fault F11；--fault F12。"
     },
     "M2-04": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261222-104019-m2-04",
+      "base_revision": "6431226",
+      "changed_paths": [
+        "backend/app/commerce/product_cache.py",
+        "backend/app/commerce/catalog.py",
+        "backend/app/commerce/__init__.py",
+        "backend/app/main.py",
+        "backend/app/infrastructure/cache.py",
+        "scripts/verify.py",
+        "tests/unit/test_product_cache.py",
+        "tests/integration/test_m2_04_product_static_cache.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-104019-m2-04/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m2_04",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M2-04 --run-id 20261222-104019-m2-04",
+          "exit_code": 0,
+          "passed": 378,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-104019-m2-04/report.md",
+          "mode": "unit+integration+real-redis"
+        },
+        {
+          "name": "verify_f10",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F10 --run-id 20261222-104400-f10",
+          "exit_code": 0,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-104400-f10/report.md",
+          "mode": "integration+fault"
+        },
+        {
+          "name": "verify_f12",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F12 --run-id 20261222-104500-f12",
+          "exit_code": 0,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-104500-f12/report.md",
+          "mode": "integration+fault"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261222-104019-m2-04/report.md",
+        ".harness/runs/20261222-104019-m2-04/report.json",
+        ".harness/runs/20261222-104019-m2-04/junit.xml",
+        ".harness/runs/20261222-104019-m2-04/pytest-output.txt",
+        ".harness/runs/20261222-104019-m2-04/commands.log",
+        ".harness/runs/20261222-104019-m2-04/doctor.json",
+        ".harness/runs/20261222-104400-f10/report.md",
+        ".harness/runs/20261222-104500-f12/report.md",
+        "backend/app/commerce/product_cache.py",
+        "backend/app/commerce/catalog.py",
+        "tests/unit/test_product_cache.py",
+        "tests/integration/test_m2_04_product_static_cache.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M2-03, M0-05"
+      "next": "M3-01（真实数据采集/数据管道相关按依赖顺序选择）或 M3-02（BGE-M3 与 Milvus，依赖 M2-03），M4-01 可并行；复验：scripts/verify.py --task M2-04；--fault F10；--fault F12。"
     },
     "M3-01": {
       "status": "pending",

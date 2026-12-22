@@ -117,6 +117,13 @@ class ProductRecord:
 
 
 @dataclass(frozen=True)
+class DeleteResult:
+    sku_id: str
+    deleted_version: int
+    already_deleted: bool
+
+
+@dataclass(frozen=True)
 class ImportResult:
     inserted: int
     updated: int
@@ -566,6 +573,77 @@ class CatalogService:
             sku_ids=tuple(row.sku_id for row in normalized),
         )
 
+    async def delete_product(
+        self, context: TenantContext, sku_id: str
+    ) -> DeleteResult:
+        """Idempotently tombstone a product and emit product.deleted once."""
+        tenant_id, user_id = self._require_actor(context)
+        sku = _normalize_sku_id(sku_id)
+        async with self._tenant_tx(context) as session:
+            await self._require_membership(
+                session, tenant_id, user_id, roles=IMPORT_ROLES
+            )
+            existing_tombstone = (
+                await session.execute(
+                    text(
+                        "SELECT deleted_version FROM workers.product_tombstones "
+                        "WHERE tenant_id = :tenant_id AND sku_id = :sku_id FOR UPDATE"
+                    ),
+                    {"tenant_id": tenant_id, "sku_id": sku},
+                )
+            ).scalar_one_or_none()
+            if existing_tombstone is not None:
+                return DeleteResult(
+                    sku_id=sku,
+                    deleted_version=int(existing_tombstone),
+                    already_deleted=True,
+                )
+            product = (
+                await session.execute(
+                    text(
+                        "SELECT status, version FROM catalog.products "
+                        "WHERE tenant_id = :tenant_id AND sku_id = :sku_id FOR UPDATE"
+                    ),
+                    {"tenant_id": tenant_id, "sku_id": sku},
+                )
+            ).mappings().first()
+            if product is None:
+                raise ProductNotFoundError("product was not found")
+            deleted_version = int(product["version"]) + 1
+            await session.execute(
+                text(
+                    "UPDATE catalog.products SET status = 'inactive', "
+                    "version = :version, updated_at = now() "
+                    "WHERE tenant_id = :tenant_id AND sku_id = :sku_id"
+                ),
+                {"tenant_id": tenant_id, "sku_id": sku, "version": deleted_version},
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO workers.product_tombstones "
+                    "(tenant_id, sku_id, deleted_version) "
+                    "VALUES (:tenant_id, :sku_id, :version)"
+                ),
+                {"tenant_id": tenant_id, "sku_id": sku, "version": deleted_version},
+            )
+            await OutboxWriter.enqueue(
+                session,
+                build_outbox_event(
+                    event_type="product.deleted",
+                    tenant_id=tenant_id,
+                    entity_id=sku,
+                    source_version=deleted_version,
+                    payload={
+                        "sku_id": sku,
+                        "version": deleted_version,
+                        "changed_fields": ["deleted"],
+                    },
+                ),
+            )
+        return DeleteResult(
+            sku_id=sku, deleted_version=deleted_version, already_deleted=False
+        )
+
     async def get_product(
         self, context: TenantContext, sku_id: str
     ) -> ProductRecord:
@@ -583,7 +661,9 @@ class CatalogService:
                         "FROM catalog.products p "
                         "LEFT JOIN catalog.inventory i "
                         "ON i.tenant_id = p.tenant_id AND i.sku_id = p.sku_id "
-                        "WHERE p.tenant_id = :tenant_id AND p.sku_id = :sku_id"
+                        "WHERE p.tenant_id = :tenant_id AND p.sku_id = :sku_id "
+                        "AND NOT EXISTS (SELECT 1 FROM workers.product_tombstones t "
+                        "WHERE t.tenant_id = p.tenant_id AND t.sku_id = p.sku_id)"
                     ),
                     {"tenant_id": tenant_id, "sku_id": sku},
                 )
@@ -635,7 +715,12 @@ class CatalogService:
             raise ProductInputError("in_stock_only must be a boolean")
         limit = _require_int(limit, "limit", minimum=1, maximum=MAX_SEARCH_LIMIT)
 
-        where = ["p.tenant_id = :tenant_id", "p.status = 'active'"]
+        where = [
+            "p.tenant_id = :tenant_id",
+            "p.status = 'active'",
+            "NOT EXISTS (SELECT 1 FROM workers.product_tombstones t "
+            "WHERE t.tenant_id = p.tenant_id AND t.sku_id = p.sku_id)",
+        ]
         params: dict[str, Any] = {"tenant_id": tenant_id, "limit": limit}
         if category is not None:
             where.append("p.category = :category")

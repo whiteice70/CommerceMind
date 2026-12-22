@@ -3,6 +3,7 @@ from .catalog import (
     CatalogAccessDeniedError,
     CatalogError,
     CatalogService,
+    DeleteResult,
     ImportResult,
     InsufficientStockError,
     ProductImportForbiddenError,
@@ -19,6 +20,11 @@ from .batches import (
     ProductBatchService,
     ReferencedBatch,
 )
+from .product_cache import (
+    CACHE_KIND as PRODUCT_STATIC_CACHE_KIND,
+    ProductDetailCache,
+    build_product_static_key,
+)
 from .money import MoneyFormatError, minor_to_yuan_text, normalize_currency, yuan_to_minor
 
 __all__ = [
@@ -26,10 +32,14 @@ __all__ = [
     "CatalogAccessDeniedError",
     "CatalogError",
     "CatalogService",
+    "DeleteResult",
     "ImportResult",
     "InsufficientStockError",
     "MoneyFormatError",
     "ProductBatchService",
+    "ProductDetailCache",
+    "PRODUCT_STATIC_CACHE_KIND",
+    "build_product_static_key",
     "ProductImportForbiddenError",
     "ProductInput",
     "ProductInputError",

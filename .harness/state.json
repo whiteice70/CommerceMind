@@ -1372,14 +1372,82 @@
       "next": "待开始；前置: M2-04, M3-03"
     },
     "M4-01": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261222-110258-m4-01",
+      "base_revision": "b70d250",
+      "changed_paths": [
+        "backend/migrations/versions/0009_model_ledger.py",
+        "backend/app/model_gateway/__init__.py",
+        "backend/app/model_gateway/rates.py",
+        "backend/app/model_gateway/ledger.py",
+        "backend/app/model_gateway/gateway.py",
+        "backend/app/core/config.py",
+        "scripts/verify.py",
+        "tests/unit/test_model_gateway.py",
+        "tests/integration/test_m4_01_model_gateway.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-110258-m4-01/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m4_01",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M4-01 --run-id 20261222-110258-m4-01",
+          "exit_code": 0,
+          "passed": 401,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-110258-m4-01/report.md",
+          "mode": "unit+integration+real-ledger"
+        },
+        {
+          "name": "verify_f01",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F01 --run-id 20261222-110800-f01",
+          "exit_code": 0,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-110800-f01/report.md",
+          "mode": "integration+fault"
+        },
+        {
+          "name": "verify_f25",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F25 --run-id 20261222-110900-f25",
+          "exit_code": 0,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-110900-f25/report.md",
+          "mode": "integration+fault"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261222-110258-m4-01/report.md",
+        ".harness/runs/20261222-110258-m4-01/report.json",
+        ".harness/runs/20261222-110258-m4-01/junit.xml",
+        ".harness/runs/20261222-110258-m4-01/pytest-output.txt",
+        ".harness/runs/20261222-110258-m4-01/commands.log",
+        ".harness/runs/20261222-110258-m4-01/doctor.json",
+        ".harness/runs/20261222-110800-f01/report.md",
+        ".harness/runs/20261222-110900-f25/report.md",
+        "backend/app/model_gateway/gateway.py",
+        "backend/app/model_gateway/ledger.py",
+        "backend/app/model_gateway/rates.py",
+        "backend/migrations/versions/0009_model_ledger.py",
+        "tests/unit/test_model_gateway.py",
+        "tests/integration/test_m4_01_model_gateway.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M1-06"
+      "next": "M3-02（BGE-M3/Milvus，F04）或 M5-03 需要跨进程配额与对账；M4-02 仍依赖 M3-04 等。复验：scripts/verify.py --task M4-01；--fault F01；--fault F25。"
     },
     "M4-02": {
       "status": "pending",

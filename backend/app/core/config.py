@@ -121,6 +121,14 @@ class Settings(BaseSettings):
     celery_broker_url: SecretStr = SecretStr("redis://redis-cache:6379/2")
     celery_result_backend: str = "rpc://"
     celery_task_always_eager: bool = False
+    # Model gateway concurrency/paid-call switches. Defaults stay fixture and
+    # paid calls disabled; API keys are optional and never logged.
+    llm_global_limit: int = Field(default=4, ge=1, le=64)
+    llm_tenant_limit: int = Field(default=2, ge=1, le=64)
+    llm_user_limit: int = Field(default=1, ge=1, le=16)
+    llm_api_key: SecretStr = SecretStr("")
+    llm_fallback_api_key: SecretStr = SecretStr("")
+
     # Elasticsearch product search (restricted cm_search role, cm-* index).
     es_url: str = "http://elasticsearch:9200"
     es_app_user: str = "cm_search"
@@ -207,6 +215,10 @@ class Settings(BaseSettings):
             raise ValueError(
                 "OUTBOX_DB_USER must differ from PG_USER and PG_MIGRATOR_USER"
             )
+        if self.model_mode not in {"fixture", "live"}:
+            raise ValueError("MODEL_MODE must be fixture or live")
+        if not (self.llm_global_limit >= self.llm_tenant_limit >= self.llm_user_limit):
+            raise ValueError("LLM limits must satisfy global >= tenant >= user")
         if self.es_app_user == "elastic":
             raise ValueError("ES_APP_USER must be the restricted search role, not elastic")
         if not isinstance(self.search_index, str) or not self.search_index.startswith("cm-") or not all(c.islower() or c.isdigit() or c == "-" for c in self.search_index):

@@ -644,3 +644,23 @@
   2. `verify.py --task M3-01 --run-id 20261222-105110-m3-01` → exit 0；**390/390 通过**（0 失败/0 跳过，耗时约 258.3s；真实 ES 集成已执行）。
 - **边界与遗留**：真实 ES 仅单节点 `cmh_local` 8.17.3，未验证集群高可用、认证轮换、性能或真实压测；尚未实现 BGE-M3 与 Milvus 双路 RRF（M3-02/M3-03）、候选缓存/知识/图谱召回；真实 ES 消费者自动同步未接入本轮，索引由测试/服务显式写入；`cm_dev` 未改动。`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持；隔离 ES 已停止、数据卷保留。
 - **下一步**：按依赖推进 `M3-02`（BGE-M3 与 Milvus，F04）；复验：`verify.py --task M3-01`。
+
+## 2026-12-22 11:12 (GMT+8) — M4-01 / 20261222-110258-m4-01
+
+- **任务与轮次**：`M4-01` 模型网关、预算与费用账本（验收：模拟主备超时，预留、未知费和重复结算分离；A09、A22）/ `20261222-110258-m4-01` / 2026-12-22 11:02:58 +08:00
+- **前置复核**：`M1-06`、`M3-01` 已 passed；开工时 `origin/main=6431226`，本地 M3-01 提交待网络恢复推送（已多次重试，代理 502）。未改共享 `cm_dev`、数据卷或 `cm_mvp`。
+- **状态**：`passed`
+- **实际修改**：
+  - 新增迁移 `0009_model_ledger.py`：`model.rate_cards`（provider/model/币种/生效窗口/输入-缓存读取-输出每百万分费率/模拟标志，种子 `fixture-primary/cm-primary-v1`、`fixture-backup/cm-backup-v1` 模拟费率）、`model.run_budgets`（租户 RLS、check settled+reserved≤limit）、`model.reservations`（每 attempt 预留/实际、状态 RESERVED/UNKNOWN/SETTLED/RELEASED、费率快照、租户 RLS）、`model.settlement_receipts`（attempt+usage 摘要唯一）、`model.reconciliation_conflicts`；最小权限授予 `cm_app` 仅需 DML，`rate_cards` 只读。
+  - 新增 `backend/app/model_gateway/rates.py`：`TokenUsage` 严格整数校验、cached_read≤input、总输入/普通输入/缓存读取保留、成本按整数分向上取整一次计算，最坏预留覆盖全量输入+最大输出。
+  - 新增 `backend/app/model_gateway/ledger.py`：`ModelLedger` 原子运行预算、行锁预留、结算、标记未知、释放（仅 RESERVED 且有证据）、重复相同 usage 幂等零增量、不同 usage/迟于释放/超限分别记录冲突并拒绝扣款，保持预留直到迟到期用量可结算；预算/attempt 归属校验与租户 RLS。
+  - 新增 `backend/app/model_gateway/gateway.py`：`ModelGateway` 每 attempt 新 attempt_id + 同 run_id，付费 provider 在 fixture/未授权时于预留前拒绝；`LocalConcurrencyGate` 进程内 global/tenant/user 槽位；主备调用、总/单次超时、429 未派发释放预留并切备用、超时/派发后异常标记 UNKNOWN 保留预留；仅确认上游停止可释放用户并发位，未确认停止则保留并发位且禁止备用；缺 usage 标记 UNKNOWN；成功 usage 一次结算。
+  - `backend/app/core/config.py`：新增 LLM 限额/密钥字段校验（fixture/live、global≥tenant≥user）。
+  - 测试：`tests/unit/test_model_gateway.py`（5 项）；`tests/integration/test_m4_01_model_gateway.py`（6 项，真实隔离 PostgreSQL 0009）：A09 12000 输入含 9000 缓存读取（普通 3000、75%）结算 11 分、重复零增量、冲突不扣款并记录；A22 超时 UNKNOWN→备用成功、迟到期用量两次只结算一次；F01 429 释放+备用成功+主恢复；A22 停止未确认保留并发位并禁备用；余额不足禁止备用；F25 两个网关实例并发竞争预算，先到预留后后到 BudgetExceeded 不发调用，重复回执零增量。`scripts/verify.py` 新增 M4-01、F01、F25 映射。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0，4/4 PASS。
+  2. `verify.py --task M4-01 --run-id 20261222-110258-m4-01` → exit 0；**401/401 通过**（0 失败/0 跳过）。
+  3. `verify.py --fault F01 --run-id 20261222-110800-f01` → **2/2 通过**。
+  4. `verify.py --fault F25 --run-id 20261222-110900-f25` → **2/2 通过**。
+- **边界与遗留**：无真实供应商 HTTP 适配器/真实付费调用，全为 fixture 费率与桩 provider；跨进程数据库并发配额、默认 5 分钟对账扫描、未知满 24 小时人工流程留给 M5-03；模型网关尚未接入图执行（M4-02）；未做真实高并发压测；测试栈已停止且卷保留；共享 `cm_dev` 未应用 0009。
+- **下一步**：`M3-02`（BGE-M3 与 Milvus，F04）或 `M5-03` 等依赖已满足项；复验：`verify.py --task M4-01`、`--fault F01`、`--fault F25`。

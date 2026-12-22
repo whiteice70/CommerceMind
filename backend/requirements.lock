@@ -76,3 +76,4 @@ websockets==17.4
 wheel==0.48.0
 xxhash==4.1.0
 zstandard==0.26.0
+celery==5.5.3

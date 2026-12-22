@@ -109,6 +109,18 @@ class Settings(BaseSettings):
     outbox_poll_interval_sec: float = Field(default=1.0, gt=0, le=60)
     outbox_retry_interval_sec: float = Field(default=2.0, gt=0, le=60)
 
+    # Dedicated Worker/job system role and queue (Redis logical DB 2, separate
+    # from cache DB 0) plus bounded lease/retry/recovery settings.
+    job_runner_db_user: str = "cm_job_runner"
+    job_runner_db_password: SecretStr = SecretStr("")
+    job_runner_pool_size: int = Field(default=2, ge=1, le=8)
+    job_connect_timeout_sec: float = Field(default=5.0, gt=0, le=60)
+    job_lease_seconds: float = Field(default=15.0, gt=0, le=600)
+    job_max_attempts: int = Field(default=3, ge=1, le=10)
+    job_retry_backoff_sec: float = Field(default=1.0, gt=0, le=60)
+    celery_broker_url: SecretStr = SecretStr("redis://redis-cache:6379/2")
+    celery_result_backend: str = "rpc://"
+    celery_task_always_eager: bool = False
     # Kafka event bus (business topics are bootstrapped by infra kafka-init).
     kafka_bootstrap_servers: str = "kafka:9092"
     kafka_client_id: str = "commercemind-api"
@@ -185,6 +197,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "OUTBOX_DB_USER must differ from PG_USER and PG_MIGRATOR_USER"
             )
+        if self.job_runner_db_user != "cm_job_runner":
+            raise ValueError("JOB_RUNNER_DB_USER must be cm_job_runner")
+        if self.celery_broker_url.get_secret_value().startswith("redis"):
+            # Queue must not share the cache's logical database.
+            from urllib.parse import urlparse
+            parsed = urlparse(self.celery_broker_url.get_secret_value())
+            if parsed.path.strip("/") in {"", "0"}:
+                raise ValueError("CELERY_BROKER_URL must use a dedicated Redis DB")
         if not self.kafka_bootstrap_list():
             raise ValueError("KAFKA_BOOTSTRAP_SERVERS must contain at least one broker")
         if self.kafka_consumer_auto_offset_reset not in {"earliest", "latest"}:
@@ -266,6 +286,20 @@ class Settings(BaseSettings):
             dbname=self.span_writer_db,
             user=self.span_writer_db_user,
             password=password,
+        )
+
+    def job_runner_sqlalchemy_url(self) -> URL:
+        """Async SQLAlchemy URL for the dedicated Worker system role."""
+        password = self.job_runner_db_password.get_secret_value()
+        if not password:
+            raise ValueError("JOB_RUNNER_DB_PASSWORD is not configured")
+        return URL.create(
+            "postgresql+asyncpg",
+            username=self.job_runner_db_user,
+            password=password,
+            host=self.pg_host,
+            port=self.pg_port,
+            database=self.postgres_db,
         )
 
     def outbox_sqlalchemy_url(self) -> URL:

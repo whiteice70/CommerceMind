@@ -587,3 +587,22 @@
 - **下一步**：`M2-03`（Inbox、jobs、Celery 与补偿；A23、F11/F12）前置 M2-02 已满足；随后 `M2-04`（依赖 M2-03、M0-05；F10/F12）；`M3-01`、`M4-01` 可并行。复验命令：
   `D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M2-02`
   `D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F10`
+
+## 2026-12-22 10:35 (GMT+8) — M2-03 / 20261222-102938-m2-03
+
+- **任务与轮次**：`M2-03` Inbox、jobs、Celery 与补偿 / `20261222-102938-m2-03` / 2026-12-22 10:29:38 +08:00
+- **前置复核**：`INF-01`、`M0-01`、`M0-02`、`M0-03`、`M0-04`、`M0-05`、`M1-01`、`M1-02`、`M1-03`、`M1-04`、`M1-06`、`M2-01`、`M2-02`、`M4-07`、`M4-04` 均为 passed；开工后先成功推送此前本地提交，`origin/main=9363075`。未重置/重启共享 `cm_dev` 或数据卷，未改动 `cm_mvp`。
+- **状态**：`passed`
+- **实际修改**：
+  - 新增迁移 `0008_workers_inbox_jobs.py`：`workers.inbox`（consumer_group+event_id 唯一）、`jobs`（tenant/entity/source_version/target/operation 唯一、执行版本、租约、尝试/上限）、`progress`（按目标连续版本）、`product_tombstones`、两个独立目标表 `target_search_docs`/`target_milvus_vectors`；全部启用强制 RLS。独立角色 `cm_job_runner`（无超级/建库/建角色/BYPASSRLS），仅具必要 schema/表权限；业务角色只追加 Inbox/jobs、写墓碑和读 progress。
+  - 新增 `backend/app/workers/jobs.py`：Inbox 去重与 jobs 落库同事务；product.updated 生成 search_docs 与 milvus_vectors 两项工作，product.deleted 生成 delete；claim 递增 execution_version 与 attempts，失败有界重试、耗尽 dead；仅匹配 execution_version 才可完成；写前检查租户有效、当前商品版本与墓碑，条件版本写入防止旧结果覆盖；写后崩溃重派先核对目标版本并补记；连续进度仅在无缺口时推进；提供 scan 重派、dead replay。
+  - 新增 `backend/app/workers/celery_app.py` 与 `consumer.py`：真实 Celery（Redis 逻辑 DB2，独立于缓存 DB0）、单任务有界执行、Beat 周期扫描配置；Kafka→Inbox/jobs 落库后提交 offset，dispatch 失败不回滚已提交 jobs 并留给重派。
+  - 配置/依赖：`JOB_RUNNER_DB_*`、租约/重试/队列设置；锁定 `celery==5.5.3`。Infra init 幂等创建 `cm_job_runner`；本地 `.env`/`.env.test` 追加独立随机 `JOB_RUNNER_DB_PASSWORD`（未输出；25 项 dev/test 秘密均不同）；teststack 支持 `stop-redis/start-redis`。
+  - 测试：`tests/unit/test_workers.py`（4 项）；`tests/integration/test_m2_03_workers.py`（2 项，真实 Redis + 真实 Celery Worker 子进程，含 write 后 `os._exit(91)`、租约重派、新版本、F11 停 Redis、F12 删除墓碑与旧版本重放）；`scripts/verify.py` 新增 M2-03、F11、F12 映射。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0；4/4 PASS。证据 `.harness/runs/20261222-102938-m2-03/doctor.json`、`doctor.exit`。
+  2. `verify.py --task M2-03 --run-id 20261222-102938-m2-03` → exit 0；**372/372 通过**（0 失败/0 跳过，约 217.0s）。证据 `.harness/runs/20261222-102938-m2-03/`。
+  3. `verify.py --fault F11 --run-id 20261222-103300-f11` → exit 0；**2/2 通过**（约 48.4s）。
+  4. `verify.py --fault F12 --run-id 20261222-103500-f12` → exit 0；**1/1 通过**（约 39.2s）。
+- **边界与遗留**：两个目标为独立测试目标表，真实 ES/Milvus 与 A23 真实索引复验在 M3-06；Celery Beat/Flower/Kafka 消费者常驻服务尚未部署，Beat 扫描函数与周期配置已提供；死信仅有状态与 replay 函数，无管理 API；未验证多 Worker 高并发/长稳压测/集群高可用；共享 `cm_dev` 未应用 0008；冻结 `MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0`；测试栈已停止且卷保留。
+- **下一步**：`M2-04`（商品版本与静态缓存，依赖 M2-03、M0-05；F10/F12）复验：`verify.py --task M2-03`、`--fault F11`、`--fault F12`。

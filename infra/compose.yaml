@@ -115,6 +115,9 @@ services:
       OUTBOX_DB: ${OUTBOX_DB:-commercemind}
       OUTBOX_DB_USER: ${OUTBOX_DB_USER:-cm_outbox_publisher}
       OUTBOX_DB_PASSWORD: ${OUTBOX_DB_PASSWORD}
+      JOB_RUNNER_DB: ${JOB_RUNNER_DB:-commercemind}
+      JOB_RUNNER_DB_USER: ${JOB_RUNNER_DB_USER:-cm_job_runner}
+      JOB_RUNNER_DB_PASSWORD: ${JOB_RUNNER_DB_PASSWORD}
     volumes:
       - ./init/postgres:/scripts:ro
 

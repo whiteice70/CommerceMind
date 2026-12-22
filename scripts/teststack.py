@@ -232,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=["up", "stop", "status", "stop-kafka", "start-kafka"],
+        choices=["up", "stop", "status", "stop-kafka", "start-kafka", "stop-redis", "start-redis"],
     )
     parser.add_argument(
         "--with-redis",
@@ -253,7 +253,25 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_stop_kafka()
     if args.action == "start-kafka":
         return _cmd_start_kafka()
+    if args.action in {"stop-redis", "start-redis"}:
+        return _cmd_redis(args.action == "start-redis")
     return _cmd_status()
+
+
+def _cmd_redis(start: bool) -> int:
+    _guard()
+    action = "start" if start else "stop"
+    completed = _run(_compose() + [action, "redis-cache"], timeout=90)
+    if completed.returncode != 0:
+        print(f"ERROR: failed to {action} cmh_local redis-cache", file=sys.stderr)
+        return 1
+    if start:
+        healthy, status = _wait_healthy("redis-cache", timeout=90)
+        if not healthy:
+            print(f"ERROR: cmh_local redis-cache is {status}", file=sys.stderr)
+            return 1
+    print(f"teststack {action}-redis: project={PROJECT} service=redis-cache")
+    return 0
 
 
 if __name__ == "__main__":

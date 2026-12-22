@@ -14,6 +14,9 @@ SPAN_WRITER_DB_USER="${SPAN_WRITER_DB_USER:-cm_span_writer}"
 OUTBOX_DB="${OUTBOX_DB:-commercemind}"
 OUTBOX_DB_USER="${OUTBOX_DB_USER:-cm_outbox_publisher}"
 : "${OUTBOX_DB_PASSWORD:?OUTBOX_DB_PASSWORD is required}"
+JOB_RUNNER_DB="${JOB_RUNNER_DB:-commercemind}"
+JOB_RUNNER_DB_USER="${JOB_RUNNER_DB_USER:-cm_job_runner}"
+: "${JOB_RUNNER_DB_PASSWORD:?JOB_RUNNER_DB_PASSWORD is required}"
 
 psql_run() {
   psql -X -q -v ON_ERROR_STOP=1 --no-psqlrc "$@"
@@ -35,7 +38,10 @@ psql_run \
   -v sp_pw="$SPAN_WRITER_DB_PASSWORD" \
   -v ob_db="$OUTBOX_DB" \
   -v ob_user="$OUTBOX_DB_USER" \
-  -v ob_pw="$OUTBOX_DB_PASSWORD" <<'SQL'
+  -v ob_pw="$OUTBOX_DB_PASSWORD" \
+  -v jr_db="$JOB_RUNNER_DB" \
+  -v jr_user="$JOB_RUNNER_DB_USER" \
+  -v jr_pw="$JOB_RUNNER_DB_PASSWORD" <<'SQL'
 \connect postgres
 SELECT format('CREATE ROLE cm_migrator LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', :'migrator_pw')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cm_migrator')\gexec
@@ -72,6 +78,13 @@ SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATER
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'ob_user')\gexec
 GRANT CONNECT, TEMPORARY ON DATABASE :"ob_db" TO :"ob_user";
 ALTER ROLE :"ob_user" SET statement_timeout = '5s';
+
+-- Dedicated Celery Worker system role: tenant-scoped worker tables and
+-- catalog reads; no superuser/BYPASSRLS and never used by request paths.
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS', :'jr_user', :'jr_pw')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'jr_user')\gexec
+GRANT CONNECT, TEMPORARY ON DATABASE :"jr_db" TO :"jr_user";
+ALTER ROLE :"jr_user" SET statement_timeout = '15s';
 
 ALTER DATABASE :"cp_db" OWNER TO :"cp_mig";
 REVOKE ALL ON DATABASE :"cp_db" FROM PUBLIC;
@@ -138,5 +151,6 @@ check_login "$CHECKPOINT_MIGRATOR_USER" "$CHECKPOINT_MIGRATOR_PASSWORD" "$CHECKP
 check_login "$CHECKPOINT_APP_USER" "$CHECKPOINT_APP_PASSWORD" "$CHECKPOINT_DB"
 check_login "$SPAN_WRITER_DB_USER" "$SPAN_WRITER_DB_PASSWORD" "$SPAN_WRITER_DB"
 check_login "$OUTBOX_DB_USER" "$OUTBOX_DB_PASSWORD" "$OUTBOX_DB"
+check_login "$JOB_RUNNER_DB_USER" "$JOB_RUNNER_DB_PASSWORD" "$JOB_RUNNER_DB"
 
 echo "PostgreSQL initialization complete (idempotent; existing passwords preserved; span writer and outbox publisher roles ready)."

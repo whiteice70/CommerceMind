@@ -405,7 +405,7 @@ secret_keys = [
     "ES_APP_PASSWORD", "GRAFANA_ADMIN_PASSWORD", "LF_PG_PASSWORD", "LF_REDIS_PASSWORD",
     "LF_CLICKHOUSE_PASSWORD", "LF_NEXTAUTH_SECRET", "LF_SALT", "LF_ENCRYPTION_KEY",
     "CHECKPOINT_MIGRATOR_PASSWORD", "CHECKPOINT_APP_PASSWORD",
-    "SPAN_WRITER_DB_PASSWORD", "OUTBOX_DB_PASSWORD",
+    "SPAN_WRITER_DB_PASSWORD", "OUTBOX_DB_PASSWORD", "JOB_RUNNER_DB_PASSWORD",
 ]
 shared = [k for k in secret_keys if a.get(k) and a.get(k) == b.get(k)]
 ports = ["LANGFUSE_PORT", "GRAFANA_PORT", "PROMETHEUS_PORT", "MINIO_API_PORT", "MINIO_CONSOLE_PORT", "NEO4J_BROWSER_PORT"]
@@ -423,7 +423,7 @@ print("OK" if not problems else "; ".join(problems))
 PY
 )"
   if [ "$iso_out" = "OK" ]; then
-    record "isolation.dev_test" PASS "dev/test project names, loopback ports and all 24 secret values are distinct"
+    record "isolation.dev_test" PASS "dev/test project names, loopback ports and all 25 secret values are distinct"
   else
     record "isolation.dev_test" FAIL "dev/test isolation check: $iso_out"
   fi
@@ -457,6 +457,7 @@ required = [
     "CHECKPOINT_MIGRATOR_PASSWORD", "CHECKPOINT_APP_PASSWORD",
     "SPAN_WRITER_DB_USER", "SPAN_WRITER_DB_PASSWORD",
     "OUTBOX_DB", "OUTBOX_DB_USER", "OUTBOX_DB_PASSWORD",
+    "JOB_RUNNER_DB", "JOB_RUNNER_DB_USER", "JOB_RUNNER_DB_PASSWORD",
 ]
 problems = []
 for k in required:
@@ -476,11 +477,16 @@ if env.get("OUTBOX_DB") != "commercemind":
     problems.append("OUTBOX_DB != commercemind")
 if env.get("OUTBOX_DB_USER") != "cm_outbox_publisher":
     problems.append("OUTBOX_DB_USER != cm_outbox_publisher")
+if env.get("JOB_RUNNER_DB") != "commercemind":
+    problems.append("JOB_RUNNER_DB != commercemind")
+if env.get("JOB_RUNNER_DB_USER") != "cm_job_runner":
+    problems.append("JOB_RUNNER_DB_USER != cm_job_runner")
 cp_keys = (
     "CHECKPOINT_MIGRATOR_PASSWORD",
     "CHECKPOINT_APP_PASSWORD",
     "SPAN_WRITER_DB_PASSWORD",
     "OUTBOX_DB_PASSWORD",
+    "JOB_RUNNER_DB_PASSWORD",
 )
 for k in cp_keys:
     if not re.fullmatch(r"[0-9a-f]{64}", env.get(k, "")):
@@ -499,7 +505,7 @@ print("OK" if not problems else "; ".join(problems))
 PY
 )"
 if [ "$cfg_out" = "OK" ]; then
-  record "config.checkpoint_env" PASS "CHECKPOINT_DB=cm_checkpoint, roles cm_checkpoint/cm_checkpoint_migrator/cm_span_writer/cm_outbox_publisher, 4 unique 64-hex passwords; .env.example synced"
+  record "config.checkpoint_env" PASS "CHECKPOINT_DB=cm_checkpoint, roles cm_checkpoint/cm_checkpoint_migrator/cm_span_writer/cm_outbox_publisher/cm_job_runner, 5 unique 64-hex passwords; .env.example synced"
 else
   record "config.checkpoint_env" FAIL "checkpoint env check: $cfg_out"
 fi

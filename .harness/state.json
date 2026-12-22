@@ -1114,14 +1114,90 @@
       "next": "M2-03（Inbox、jobs、Celery 与补偿，A23/F11/F12）依赖 M2-02 已满足，按依赖顺序下一步 M2-03；M2-04 随后依赖 M2-03+M0-05；M3-01、M4-01 可并行。复验：scripts\\verify.py --task M2-02；--fault F10；需 CMH_TEST_STACK=1 与 CMH_TEST_KAFKA=1（verify 已内置）。"
     },
     "M2-03": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261222-102938-m2-03",
+      "base_revision": "9363075",
+      "changed_paths": [
+        "backend/migrations/versions/0008_workers_inbox_jobs.py",
+        "backend/app/workers/__init__.py",
+        "backend/app/workers/jobs.py",
+        "backend/app/workers/celery_app.py",
+        "backend/app/workers/consumer.py",
+        "backend/app/workers/kafka_helpers.py",
+        "backend/app/core/config.py",
+        "backend/pyproject.toml",
+        "backend/requirements.lock",
+        "infra/init/postgres/init-postgres.sh",
+        "infra/compose.yaml",
+        "infra/.env.example",
+        "infra/scripts/gen-env.py",
+        "infra/scripts/verify.sh",
+        "scripts/teststack.py",
+        "scripts/verify.py",
+        "tests/unit/test_workers.py",
+        "tests/integration/test_m2_03_workers.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-102938-m2-03/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m2_03",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M2-03 --run-id 20261222-102938-m2-03",
+          "exit_code": 0,
+          "passed": 372,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-102938-m2-03/report.md",
+          "mode": "unit+integration+real-worker"
+        },
+        {
+          "name": "verify_f11",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F11 --run-id 20261222-103300-f11",
+          "exit_code": 0,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-103300-f11/report.md",
+          "mode": "integration+fault"
+        },
+        {
+          "name": "verify_f12",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F12 --run-id 20261222-103500-f12",
+          "exit_code": 0,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-103500-f12/report.md",
+          "mode": "integration+fault"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261222-102938-m2-03/report.md",
+        ".harness/runs/20261222-102938-m2-03/report.json",
+        ".harness/runs/20261222-102938-m2-03/junit.xml",
+        ".harness/runs/20261222-102938-m2-03/pytest-output.txt",
+        ".harness/runs/20261222-102938-m2-03/commands.log",
+        ".harness/runs/20261222-102938-m2-03/doctor.json",
+        ".harness/runs/20261222-103300-f11/report.md",
+        ".harness/runs/20261222-103500-f12/report.md",
+        "backend/migrations/versions/0008_workers_inbox_jobs.py",
+        "backend/app/workers/jobs.py",
+        "backend/app/workers/celery_app.py",
+        "backend/app/workers/consumer.py",
+        "tests/integration/test_m2_03_workers.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M2-02"
+      "next": "M2-04（商品版本与静态缓存，依赖 M2-03、M0-05；F10/F12）已满足前置；M3-01、M4-01 可并行。复验：scripts/verify.py --task M2-03；--fault F11；--fault F12。"
     },
     "M2-04": {
       "status": "pending",

@@ -641,6 +641,6 @@
   - 测试：`tests/unit/test_search.py`（9 项）；`tests/integration/test_m3_01_es_recall.py`（3 项，真实隔离 PostgreSQL + 真实 ES 8.17.3 + 受限账号）：型号优先/租户隔离/撤权拒绝；过期索引价格/库存变化经回表剔除、真实空闲查询合法空集独立；价格下降索引漏召由 SQL 补回、死端口 SQL fallback 区分；`scripts/verify.py` 新增 M3-01 映射。
 - **验证**：
   1. `doctor.py --target core --json` → exit 0，4/4 PASS（`.harness/runs/20261222-105110-m3-01/doctor.json`）。
-  2. `verify.py --task M3-01 --run-id 20261222-105110-m3-01` → exit 0；**390/390 通过**（0 失败/0 跳过，0 误跳过；真实 ES 集成已执行）。
+  2. `verify.py --task M3-01 --run-id 20261222-105110-m3-01` → exit 0；**390/390 通过**（0 失败/0 跳过，耗时约 258.3s；真实 ES 集成已执行）。
 - **边界与遗留**：真实 ES 仅单节点 `cmh_local` 8.17.3，未验证集群高可用、认证轮换、性能或真实压测；尚未实现 BGE-M3 与 Milvus 双路 RRF（M3-02/M3-03）、候选缓存/知识/图谱召回；真实 ES 消费者自动同步未接入本轮，索引由测试/服务显式写入；`cm_dev` 未改动。`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持；隔离 ES 已停止、数据卷保留。
 - **下一步**：按依赖推进 `M3-02`（BGE-M3 与 Milvus，F04）；复验：`verify.py --task M3-01`。

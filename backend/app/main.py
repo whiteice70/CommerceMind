@@ -17,6 +17,7 @@ from app.agent import build_guide_graph, open_checkpoint_runtime
 from app.commerce import ProductBatchService, ProductDetailCache
 from app.core.config import Settings, get_settings
 from app.observability import ApiTelemetry
+from app.search import ElasticProductSearch
 from app.iam import (
     AuthService,
     CsrfTokenService,
@@ -77,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.cache,
             env=active_settings.app_env,
         )
+        app.state.product_search = ElasticProductSearch.from_settings(active_settings)
         try:
             checkpoint_runtime = await open_checkpoint_runtime(active_settings)
             app.state.checkpoint_runtime = checkpoint_runtime
@@ -113,6 +115,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             telemetry = getattr(app.state, "telemetry", None)
             if telemetry is not None:
                 telemetry.shutdown()
+            search = getattr(app.state, "product_search", None)
+            if search is not None:
+                await search.aclose()
             cache = getattr(app.state, "cache", None)
             if cache is not None:
                 await cache.aclose()

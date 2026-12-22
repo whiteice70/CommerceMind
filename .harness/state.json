@@ -1275,14 +1275,61 @@
       "next": "M3-01（真实数据采集/数据管道相关按依赖顺序选择）或 M3-02（BGE-M3 与 Milvus，依赖 M2-03），M4-01 可并行；复验：scripts/verify.py --task M2-04；--fault F10；--fault F12。"
     },
     "M3-01": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261222-105110-m3-01",
+      "base_revision": "b70d250",
+      "changed_paths": [
+        "backend/app/search/__init__.py",
+        "backend/app/search/model.py",
+        "backend/app/search/elastic.py",
+        "backend/app/commerce/catalog.py",
+        "backend/app/core/config.py",
+        "backend/app/main.py",
+        "deploy/compose.test.yaml",
+        "scripts/teststack.py",
+        "scripts/verify.py",
+        "tests/integration/conftest.py",
+        "tests/unit/test_search.py",
+        "tests/integration/test_m3_01_es_recall.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-105110-m3-01/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m3_01",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M3-01 --run-id 20261222-105110-m3-01",
+          "exit_code": 0,
+          "passed": 390,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261222-105110-m3-01/report.md",
+          "mode": "unit+integration+real-es"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261222-105110-m3-01/report.md",
+        ".harness/runs/20261222-105110-m3-01/report.json",
+        ".harness/runs/20261222-105110-m3-01/junit.xml",
+        ".harness/runs/20261222-105110-m3-01/pytest-output.txt",
+        ".harness/runs/20261222-105110-m3-01/commands.log",
+        ".harness/runs/20261222-105110-m3-01/doctor.json",
+        "backend/app/search/elastic.py",
+        "backend/app/search/model.py",
+        "tests/unit/test_search.py",
+        "tests/integration/test_m3_01_es_recall.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M2-01"
+      "next": "M3-02（BGE-M3 与 Milvus，依赖 M2-03；F04）可按依赖推进；M4-01 可并行。复验：scripts/verify.py --task M3-01。"
     },
     "M3-02": {
       "status": "pending",

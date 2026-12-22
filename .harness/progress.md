@@ -625,3 +625,22 @@
   4. `verify.py --fault F12 --run-id 20261222-104500-f12` → exit 0；**2/2 通过**（耗时约 42.4s）。
 - **边界与遗留**：仅商品静态详情；搜索候选缓存、公开 FAQ、向量复用、目录/索引就绪判断留给 M3-06/M4-05；未接真实 ES/Milvus、Kafka 消费者常驻服务；未验证跨进程/高并发/Redis 集群高可用；共享 `cm_dev` 未应用新代码与 0008；`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持；测试栈已停止且卷保留。
 - **下一步**：按依赖顺序 `M3-02`（BGE-M3 与 Milvus，依赖 M2-03）或 `M3-01`/`M4-01`；复验：`verify.py --task M2-04`、`--fault F10`、`--fault F12`。
+
+## 2026-12-22 10:57 (GMT+8) — M3-01 / 20261222-105110-m3-01
+
+- **任务与轮次**：`M3-01` ES 型号与关键词召回（型号优先、硬条件回表、合法空集独立处理）/ `20261222-105110-m3-01` / 2026-12-22 10:51:10 +08:00
+- **前置复核**：`M2-01` 已 passed，另 `M2-04` 等均已 passed；开工时 `origin/main=6431226`，M2-04 已推送；未改共享 `cm_dev`、数据卷或 `cm_mvp`。
+- **状态**：`passed`
+- **实际修改**：
+  - 新增 `backend/app/search/model.py`：确定性型号抽取与规范化（`X1 Carbon`、`ThinkPad X1 Carbon`、`S14-A`），排除 `16GB/1TB` 等规格值与纯数字预算；LIKE 转义。
+  - 新增 `backend/app/search/elastic.py`：`ElasticProductSearch` 使用受限 `cm_search` 账号通过 HTTP 调用真实 Elasticsearch；`ensure_index` 创建严格映射（`dynamic: strict`），`index_product` 写租户/SKU/型号/关键词字段；`build_search_query` 按租户/状态/类目/价格/内存/库存前置过滤并对精确 model term 加权；搜索结果按 SKU 回表 PostgreSQL 复核硬条件与可见性，过期候选剔除；ES 漏召时用有界参数化 SQL 补齐并标记 `es+sql_supplement`；ES 不可用按有界 SQL fallback 并标记 `degraded=True`；健康空集 `source=es, degraded=False, reason=no_match` 独立区分。
+  - `backend/app/commerce/catalog.py`：新增 `authorize_search`、`fetch_search_candidates`；`search_products` 支持 `query`（标题/型号/SKU 参数化 ILIKE）与 `exact_model` 精确过滤，保留 1s 超时和 LIMIT≤50。
+  - `backend/app/core/config.py`：新增 `ES_APP_USER`/`ES_APP_PASSWORD`/`SEARCH_INDEX`/超时/候选数等校验，禁止使用 `elastic` 管理员账号与非法 `cm-*` 索引。
+  - `backend/app/main.py`：lifespan 绑定 `app.state.product_search` 并在关闭时释放。
+  - 测试栈：`deploy/compose.test.yaml` 为 `cmh_local` 的 Elasticsearch 发布 127.0.0.1:19200；`scripts/teststack.py`/`conftest.py` 支持 `--with-es`/`CMH_TEST_ES=1`，启动真实 `elasticsearch` 与幂等 `elasticsearch-init`。
+  - 测试：`tests/unit/test_search.py`（9 项）；`tests/integration/test_m3_01_es_recall.py`（3 项，真实隔离 PostgreSQL + 真实 ES 8.17.3 + 受限账号）：型号优先/租户隔离/撤权拒绝；过期索引价格/库存变化经回表剔除、真实空闲查询合法空集独立；价格下降索引漏召由 SQL 补回、死端口 SQL fallback 区分；`scripts/verify.py` 新增 M3-01 映射。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0，4/4 PASS（`.harness/runs/20261222-105110-m3-01/doctor.json`）。
+  2. `verify.py --task M3-01 --run-id 20261222-105110-m3-01` → exit 0；**390/390 通过**（0 失败/0 跳过，0 误跳过；真实 ES 集成已执行）。
+- **边界与遗留**：真实 ES 仅单节点 `cmh_local` 8.17.3，未验证集群高可用、认证轮换、性能或真实压测；尚未实现 BGE-M3 与 Milvus 双路 RRF（M3-02/M3-03）、候选缓存/知识/图谱召回；真实 ES 消费者自动同步未接入本轮，索引由测试/服务显式写入；`cm_dev` 未改动。`MODEL_MODE=fixture`、`ALLOW_PAID_LLM=0` 保持；隔离 ES 已停止、数据卷保留。
+- **下一步**：按依赖推进 `M3-02`（BGE-M3 与 Milvus，F04）；复验：`verify.py --task M3-01`。

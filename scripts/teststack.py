@@ -58,6 +58,8 @@ def _compose() -> list[str]:
         "core",
         "--profile",
         "worker",
+        "--profile",
+        "ai",
     ]
 
 
@@ -117,7 +119,7 @@ def _wait_healthy(service: str, timeout: int = 90) -> tuple[bool, str]:
     return False, status
 
 
-def _cmd_up(with_redis: bool = False, with_kafka: bool = False) -> int:
+def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = False) -> int:
     _guard()
     config_check = _run(_compose() + ["config", "--quiet"], timeout=60)
     if config_check.returncode != 0:
@@ -130,7 +132,9 @@ def _cmd_up(with_redis: bool = False, with_kafka: bool = False) -> int:
         services.append("redis-cache")
     if with_kafka:
         services.append("kafka")
-    started = _run(_compose() + ["up", "-d", *services], timeout=300)
+    if with_es:
+        services.append("elasticsearch")
+    started = _run(_compose() + ["up", "-d", *services], timeout=420)
     if started.returncode != 0:
         print("ERROR: failed to start cmh_local services: " + ",".join(services), file=sys.stderr)
         print((started.stderr or started.stdout).strip()[-800:], file=sys.stderr)
@@ -138,7 +142,7 @@ def _cmd_up(with_redis: bool = False, with_kafka: bool = False) -> int:
 
     unhealthy = False
     for service in services:
-        timeout = 180 if service == "kafka" else 90
+        timeout = 180 if service == "kafka" else (240 if service == "elasticsearch" else 90)
         healthy, status = _wait_healthy(service, timeout=timeout)
         if not healthy:
             print(f"ERROR: cmh_local {service} is {status}", file=sys.stderr)
@@ -160,17 +164,26 @@ def _cmd_up(with_redis: bool = False, with_kafka: bool = False) -> int:
             print("ERROR: cmh_local kafka-init failed", file=sys.stderr)
             print((kafka_init.stderr or kafka_init.stdout).strip()[-800:], file=sys.stderr)
             return 1
+    if with_es:
+        es_init = _run(
+            _compose() + ["run", "--rm", "--no-deps", "-T", "elasticsearch-init"], timeout=180
+        )
+        if es_init.returncode != 0:
+            print("ERROR: cmh_local elasticsearch-init failed", file=sys.stderr)
+            print((es_init.stderr or es_init.stdout).strip()[-800:], file=sys.stderr)
+            return 1
 
     print(
         f"teststack up: project={PROJECT} services={','.join(services)} "
         f"host=127.0.0.1 pg_port={TEST_PORT} status=healthy init=ok"
         + (" redis_port=16379" if with_redis else "")
         + (" kafka_port=19092" if with_kafka else "")
+        + (" es_port=19200" if with_es else "")
     )
     return 0
 
 
-def _cmd_stop(with_redis: bool = False, with_kafka: bool = False) -> int:
+def _cmd_stop(with_redis: bool = False, with_kafka: bool = False, with_es: bool = False) -> int:
     _guard()
     services = ["postgres"]
     # Stop helper services whenever a cmh_local container exists, even if the
@@ -179,7 +192,9 @@ def _cmd_stop(with_redis: bool = False, with_kafka: bool = False) -> int:
         services.append("redis-cache")
     if with_kafka or _compose_ps_q("kafka", include_stopped=True):
         services.append("kafka")
-    completed = _run(_compose() + ["stop", *services], timeout=120)
+    if with_es or _compose_ps_q("elasticsearch", include_stopped=True):
+        services.append("elasticsearch")
+    completed = _run(_compose() + ["stop", *services], timeout=180)
     if completed.returncode != 0:
         print("ERROR: failed to stop cmh_local services: " + ",".join(services), file=sys.stderr)
         print((completed.stderr or completed.stdout).strip()[-500:], file=sys.stderr)
@@ -244,11 +259,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also start/stop the isolated Kafka broker (host port 19092)",
     )
+    parser.add_argument(
+        "--with-es",
+        action="store_true",
+        help="also start/stop the isolated Elasticsearch node (host port 19200)",
+    )
     args = parser.parse_args(argv)
     if args.action == "up":
-        return _cmd_up(with_redis=args.with_redis, with_kafka=args.with_kafka)
+        return _cmd_up(with_redis=args.with_redis, with_kafka=args.with_kafka, with_es=args.with_es)
     if args.action == "stop":
-        return _cmd_stop(with_redis=args.with_redis, with_kafka=args.with_kafka)
+        return _cmd_stop(with_redis=args.with_redis, with_kafka=args.with_kafka, with_es=args.with_es)
     if args.action == "stop-kafka":
         return _cmd_stop_kafka()
     if args.action == "start-kafka":

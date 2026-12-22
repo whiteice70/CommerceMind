@@ -689,10 +689,54 @@ class CatalogService:
             )
         return product
 
+    async def authorize_search(self, context: TenantContext) -> None:
+        """Verify active membership before querying any external search index."""
+        tenant_id, user_id = self._require_actor(context)
+        async with self._tenant_tx(context) as session:
+            await self._require_membership(session, tenant_id, user_id)
+
+    async def fetch_search_candidates(
+        self, context: TenantContext, sku_ids: Sequence[str]
+    ) -> dict[str, ProductRecord]:
+        """Return authoritative rows for ranked SKUs, excluding hidden rows.
+
+        Filters are applied by the search service on the returned authoritative
+        records; this fetch only proves current visibility/tenant ownership.
+        """
+        tenant_id, user_id = self._require_actor(context)
+        if not isinstance(sku_ids, Sequence) or isinstance(sku_ids, (str, bytes)):
+            raise ProductInputError("sku_ids must be a sequence")
+        if len(sku_ids) > MAX_SEARCH_LIMIT:
+            raise ProductInputError("too many search candidates")
+        normalized = [_normalize_sku_id(sku_id) for sku_id in sku_ids]
+        if not normalized:
+            return {}
+        placeholders = [f":sku_{i}" for i in range(len(normalized))]
+        params: dict[str, Any] = {"tenant_id": tenant_id}
+        params.update({f"sku_{i}": sku for i, sku in enumerate(normalized)})
+        statement = (
+            "SELECT p.tenant_id, p.sku_id, p.title, p.category, p.price_minor, "
+            "p.currency, p.memory_gb, p.attributes, p.status, p.version, "
+            "COALESCE(i.stock_qty, 0) AS stock_qty, p.created_at, p.updated_at "
+            "FROM catalog.products p "
+            "LEFT JOIN catalog.inventory i "
+            "ON i.tenant_id = p.tenant_id AND i.sku_id = p.sku_id "
+            "WHERE p.tenant_id = :tenant_id AND p.status = 'active' "
+            "AND p.sku_id IN (" + ", ".join(placeholders) + ") "
+            "AND NOT EXISTS (SELECT 1 FROM workers.product_tombstones t "
+            "WHERE t.tenant_id = p.tenant_id AND t.sku_id = p.sku_id)"
+        )
+        async with self._tenant_tx(context) as session:
+            await self._require_membership(session, tenant_id, user_id)
+            rows = (await session.execute(text(statement), params)).mappings().all()
+        return {row["sku_id"]: self._product_record(row) for row in rows}
+
     async def search_products(
         self,
         context: TenantContext,
         *,
+        query: str | None = None,
+        exact_model: str | None = None,
         category: str | None = None,
         max_price_minor: int | None = None,
         memory_min_gb: int | None = None,
@@ -722,6 +766,26 @@ class CatalogService:
             "WHERE t.tenant_id = p.tenant_id AND t.sku_id = p.sku_id)",
         ]
         params: dict[str, Any] = {"tenant_id": tenant_id, "limit": limit}
+        if query is not None:
+            if not isinstance(query, str) or not query.strip() or len(query) > 200 or "\x00" in query:
+                raise ProductInputError("query is invalid")
+            from app.search.model import escape_like
+
+            pattern = "%" + escape_like(query.strip()) + "%"
+            where.append(
+                "(p.title ILIKE :query_pattern ESCAPE '\\' OR "
+                "COALESCE(p.attributes->>'model', '') ILIKE :query_pattern ESCAPE '\\' OR "
+                "p.sku_id ILIKE :query_pattern ESCAPE '\\')"
+            )
+            params["query_pattern"] = pattern
+        if exact_model is not None:
+            if not isinstance(exact_model, str) or not exact_model.strip() or len(exact_model.strip()) > 80:
+                raise ProductInputError("exact_model is invalid")
+            where.append(
+                "(lower(COALESCE(p.attributes->>'model', '')) = lower(:exact_model) "
+                "OR lower(p.sku_id) = lower(:exact_model))"
+            )
+            params["exact_model"] = exact_model.strip()
         if category is not None:
             where.append("p.category = :category")
             params["category"] = category

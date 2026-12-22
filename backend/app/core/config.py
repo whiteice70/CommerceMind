@@ -121,6 +121,16 @@ class Settings(BaseSettings):
     celery_broker_url: SecretStr = SecretStr("redis://redis-cache:6379/2")
     celery_result_backend: str = "rpc://"
     celery_task_always_eager: bool = False
+    # Elasticsearch product search (restricted cm_search role, cm-* index).
+    es_url: str = "http://elasticsearch:9200"
+    es_app_user: str = "cm_search"
+    es_app_password: SecretStr = SecretStr("")
+    search_index: str = "cm-products-v1"
+    search_timeout_sec: float = Field(default=1.5, gt=0, le=10)
+    search_max_candidates: int = Field(default=30, ge=1, le=50)
+    search_max_results: int = Field(default=5, ge=1, le=50)
+    search_enabled: bool = True
+
     # Kafka event bus (business topics are bootstrapped by infra kafka-init).
     kafka_bootstrap_servers: str = "kafka:9092"
     kafka_client_id: str = "commercemind-api"
@@ -197,6 +207,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 "OUTBOX_DB_USER must differ from PG_USER and PG_MIGRATOR_USER"
             )
+        if self.es_app_user == "elastic":
+            raise ValueError("ES_APP_USER must be the restricted search role, not elastic")
+        if not isinstance(self.search_index, str) or not self.search_index.startswith("cm-") or not all(c.islower() or c.isdigit() or c == "-" for c in self.search_index):
+            raise ValueError("SEARCH_INDEX must be a lowercase cm-* index name")
+        if self.es_url not in ("http://elasticsearch:9200",) and not (self.es_url.startswith("http://") or self.es_url.startswith("https://")):
+            raise ValueError("ES_URL must be http(s)")
         if self.job_runner_db_user != "cm_job_runner":
             raise ValueError("JOB_RUNNER_DB_USER must be cm_job_runner")
         if self.celery_broker_url.get_secret_value().startswith("redis"):

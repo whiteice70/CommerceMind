@@ -2,6 +2,9 @@
 # Keeps PostgreSQL/Redis/Kafka off host ports for the development stack; only
 # this explicit override publishes test endpoints on loopback for host tests.
 services:
+  elasticsearch:
+    ports:
+      - "127.0.0.1:${ES_TEST_PORT:-19200}:9200"
   postgres:
     ports:
       - "127.0.0.1:${PG_TEST_PORT:-15432}:5432"

@@ -659,7 +659,7 @@
   - 测试：`tests/unit/test_model_gateway.py`（5 项）；`tests/integration/test_m4_01_model_gateway.py`（6 项，真实隔离 PostgreSQL 0009）：A09 12000 输入含 9000 缓存读取（普通 3000、75%）结算 11 分、重复零增量、冲突不扣款并记录；A22 超时 UNKNOWN→备用成功、迟到期用量两次只结算一次；F01 429 释放+备用成功+主恢复；A22 停止未确认保留并发位并禁备用；余额不足禁止备用；F25 两个网关实例并发竞争预算，先到预留后后到 BudgetExceeded 不发调用，重复回执零增量。`scripts/verify.py` 新增 M4-01、F01、F25 映射。
 - **验证**：
   1. `doctor.py --target core --json` → exit 0，4/4 PASS。
-  2. `verify.py --task M4-01 --run-id 20261222-110258-m4-01` → exit 0；**401/401 通过**（0 失败/0 跳过）。
+  2. `verify.py --task M4-01 --run-id 20261222-110258-m4-01` → exit 0；**401/401 通过**（0 失败/0 跳过，耗时约 275.5s）。
   3. `verify.py --fault F01 --run-id 20261222-110800-f01` → **2/2 通过**。
   4. `verify.py --fault F25 --run-id 20261222-110900-f25` → **2/2 通过**。
 - **边界与遗留**：无真实供应商 HTTP 适配器/真实付费调用，全为 fixture 费率与桩 provider；跨进程数据库并发配额、默认 5 分钟对账扫描、未知满 24 小时人工流程留给 M5-03；模型网关尚未接入图执行（M4-02）；未做真实高并发压测；测试栈已停止且卷保留；共享 `cm_dev` 未应用 0009。

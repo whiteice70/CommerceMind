@@ -119,7 +119,7 @@ def _wait_healthy(service: str, timeout: int = 90) -> tuple[bool, str]:
     return False, status
 
 
-def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = False) -> int:
+def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = False, with_milvus: bool = False) -> int:
     _guard()
     config_check = _run(_compose() + ["config", "--quiet"], timeout=60)
     if config_check.returncode != 0:
@@ -134,7 +134,9 @@ def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = 
         services.append("kafka")
     if with_es:
         services.append("elasticsearch")
-    started = _run(_compose() + ["up", "-d", *services], timeout=420)
+    if with_milvus:
+        services.extend(["etcd", "minio", "milvus"])
+    started = _run(_compose() + ["up", "-d", *services], timeout=480)
     if started.returncode != 0:
         print("ERROR: failed to start cmh_local services: " + ",".join(services), file=sys.stderr)
         print((started.stderr or started.stdout).strip()[-800:], file=sys.stderr)
@@ -142,7 +144,11 @@ def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = 
 
     unhealthy = False
     for service in services:
-        timeout = 180 if service == "kafka" else (240 if service == "elasticsearch" else 90)
+        timeout = (
+            180 if service == "kafka" else
+            240 if service == "elasticsearch" else
+            300 if service == "milvus" else 90
+        )
         healthy, status = _wait_healthy(service, timeout=timeout)
         if not healthy:
             print(f"ERROR: cmh_local {service} is {status}", file=sys.stderr)
@@ -179,11 +185,12 @@ def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = 
         + (" redis_port=16379" if with_redis else "")
         + (" kafka_port=19092" if with_kafka else "")
         + (" es_port=19200" if with_es else "")
+        + (" milvus_port=19530" if with_milvus else "")
     )
     return 0
 
 
-def _cmd_stop(with_redis: bool = False, with_kafka: bool = False, with_es: bool = False) -> int:
+def _cmd_stop(with_redis: bool = False, with_kafka: bool = False, with_es: bool = False, with_milvus: bool = False) -> int:
     _guard()
     services = ["postgres"]
     # Stop helper services whenever a cmh_local container exists, even if the
@@ -194,7 +201,11 @@ def _cmd_stop(with_redis: bool = False, with_kafka: bool = False, with_es: bool 
         services.append("kafka")
     if with_es or _compose_ps_q("elasticsearch", include_stopped=True):
         services.append("elasticsearch")
-    completed = _run(_compose() + ["stop", *services], timeout=180)
+    if with_milvus or _compose_ps_q("milvus", include_stopped=True):
+        services.extend(["milvus", "etcd", "minio"])
+    # preserve order, remove duplicates
+    services = list(dict.fromkeys(services))
+    completed = _run(_compose() + ["stop", *services], timeout=240)
     if completed.returncode != 0:
         print("ERROR: failed to stop cmh_local services: " + ",".join(services), file=sys.stderr)
         print((completed.stderr or completed.stdout).strip()[-500:], file=sys.stderr)
@@ -260,15 +271,20 @@ def main(argv: list[str] | None = None) -> int:
         help="also start/stop the isolated Kafka broker (host port 19092)",
     )
     parser.add_argument(
+        "--with-milvus",
+        action="store_true",
+        help="also start/stop isolated etcd+MinIO+Milvus (host port 19530)",
+    )
+    parser.add_argument(
         "--with-es",
         action="store_true",
         help="also start/stop the isolated Elasticsearch node (host port 19200)",
     )
     args = parser.parse_args(argv)
     if args.action == "up":
-        return _cmd_up(with_redis=args.with_redis, with_kafka=args.with_kafka, with_es=args.with_es)
+        return _cmd_up(with_redis=args.with_redis, with_kafka=args.with_kafka, with_es=args.with_es, with_milvus=args.with_milvus)
     if args.action == "stop":
-        return _cmd_stop(with_redis=args.with_redis, with_kafka=args.with_kafka, with_es=args.with_es)
+        return _cmd_stop(with_redis=args.with_redis, with_kafka=args.with_kafka, with_es=args.with_es, with_milvus=args.with_milvus)
     if args.action == "stop-kafka":
         return _cmd_stop_kafka()
     if args.action == "start-kafka":

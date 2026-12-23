@@ -1,0 +1,8 @@
+# Dedicated GPU model-service runtime (CUDA). Keep separate from the API env.
+# Windows CUDA wheel reference: torch==2.6.0+cu126 (CUDA 12.6), transformers==4.49.0.
+torch==2.6.0
+transformers==4.49.0
+tokenizers==0.21.4
+safetensors==0.8.0
+huggingface-hub==0.36.2
+sentencepiece==0.2.2

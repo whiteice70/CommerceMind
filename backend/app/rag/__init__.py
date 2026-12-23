@@ -1,0 +1,38 @@
+"""Retrieval building blocks: BGE-M3 backend, remote embedding guard, Milvus."""
+from .bge_m3 import (
+    EMBED_DIM,
+    MAX_BATCH,
+    MAX_INPUT_TOKENS,
+    BgeM3Embedder,
+    EmbeddingBackendError,
+    EmbeddingOOMError,
+    EmbeddingVectors,
+)
+from .embedding import (
+    BatchEmbeddingOutcome,
+    EmbeddingError,
+    EmbeddingGuard,
+    EmbeddingResult,
+    EmbeddingTimeoutError,
+    EmbeddingUnavailableError,
+    RemoteEmbeddingClient,
+    validate_vector,
+)
+from .milvus import (
+    MilvusError,
+    MilvusTimeoutError,
+    MilvusUnavailableError,
+    MilvusVectorStore,
+    VectorHit,
+    VectorSearchResult,
+    VectorSearchService,
+)
+
+__all__ = [
+    "BatchEmbeddingOutcome", "BgeM3Embedder", "EMBED_DIM", "EmbeddingBackendError",
+    "EmbeddingError", "EmbeddingGuard", "EmbeddingOOMError", "EmbeddingResult",
+    "EmbeddingTimeoutError", "EmbeddingUnavailableError", "EmbeddingVectors",
+    "MAX_BATCH", "MAX_INPUT_TOKENS", "MilvusError", "MilvusTimeoutError",
+    "MilvusUnavailableError", "MilvusVectorStore", "RemoteEmbeddingClient",
+    "VectorHit", "VectorSearchResult", "VectorSearchService", "validate_vector",
+]

@@ -1332,14 +1332,91 @@
       "next": "M3-02（BGE-M3 与 Milvus，依赖 M2-03；F04）可按依赖推进；M4-01 可并行。复验：scripts/verify.py --task M3-01。"
     },
     "M3-02": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261223-093539-m3-02",
+      "base_revision": "2d0b195",
+      "changed_paths": [
+        "backend/app/rag/__init__.py",
+        "backend/app/rag/bge_m3.py",
+        "backend/app/rag/embedding.py",
+        "backend/app/rag/milvus.py",
+        "backend/app/core/config.py",
+        "backend/app/main.py",
+        "model-service/server.py",
+        "model-service/requirements.txt",
+        "backend/pyproject.toml",
+        "backend/requirements.lock",
+        "deploy/compose.test.yaml",
+        "scripts/teststack.py",
+        "scripts/verify.py",
+        "tests/integration/conftest.py",
+        "tests/unit/test_rag.py",
+        "tests/integration/test_m3_02_bge_real.py",
+        "tests/integration/test_m3_02_milvus_real.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261223-093539-m3-02/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m3_02",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M3-02 --run-id 20261223-093539-m3-02",
+          "exit_code": 0,
+          "passed": 411,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261223-093539-m3-02/report.md",
+          "mode": "unit+integration+real-gpu+real-milvus"
+        },
+        {
+          "name": "verify_f04",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F04 --run-id 20261223-093800-f04",
+          "exit_code": 0,
+          "passed": 3,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261223-093800-f04/report.md",
+          "mode": "unit+simulated-fault"
+        },
+        {
+          "name": "gpu_metrics_capture",
+          "command": "CM_MODEL_PYTHON=D:/conda3/envs/machine_learn/python.exe pytest tests/integration/test_m3_02_bge_real.py -q -s",
+          "exit_code": 0,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261223-093539-m3-02/gpu-metrics.txt",
+          "mode": "real-gpu"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261223-093539-m3-02/report.md",
+        ".harness/runs/20261223-093539-m3-02/report.json",
+        ".harness/runs/20261223-093539-m3-02/junit.xml",
+        ".harness/runs/20261223-093539-m3-02/pytest-output.txt",
+        ".harness/runs/20261223-093539-m3-02/commands.log",
+        ".harness/runs/20261223-093539-m3-02/doctor.json",
+        ".harness/runs/20261223-093539-m3-02/gpu-metrics.txt",
+        ".harness/runs/20261223-093800-f04/report.md",
+        "backend/app/rag/bge_m3.py",
+        "backend/app/rag/embedding.py",
+        "backend/app/rag/milvus.py",
+        "model-service/server.py",
+        "tests/unit/test_rag.py",
+        "tests/integration/test_m3_02_bge_real.py",
+        "tests/integration/test_m3_02_milvus_real.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M2-03"
+      "next": "M3-03（双路 RRF、按需 Neo4j、候选补查，A07/F05）依赖 M3-01+M3-02 已满足；复验：scripts/verify.py --task M3-02；--fault F04。"
     },
     "M3-03": {
       "status": "pending",

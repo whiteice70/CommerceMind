@@ -664,3 +664,25 @@
   4. `verify.py --fault F25 --run-id 20261222-110900-f25` → **2/2 通过**。
 - **边界与遗留**：无真实供应商 HTTP 适配器/真实付费调用，全为 fixture 费率与桩 provider；跨进程数据库并发配额、默认 5 分钟对账扫描、未知满 24 小时人工流程留给 M5-03；模型网关尚未接入图执行（M4-02）；未做真实高并发压测；测试栈已停止且卷保留；共享 `cm_dev` 未应用 0009。
 - **下一步**：`M3-02`（BGE-M3 与 Milvus，F04）或 `M5-03` 等依赖已满足项；复验：`verify.py --task M4-01`、`--fault F01`、`--fault F25`。
+
+## 2026-12-23 09:45 (GMT+8) — M3-02 / 20261223-093539-m3-02
+
+- **任务与轮次**：`M3-02` BGE-M3 与 Milvus（真实 1024 维查询、超时退化、隔离实测 GPU 指标；F04）/ `20261223-093539-m3-02` / 2026-12-23 09:35:39 +08:00
+- **前置复核**：`M2-03`、`M3-01`、`M4-01` 均 passed；开工前 `main=origin/main=2d0b195` 已推送。Docker 恢复（Server 29.7.2）后启动隔离 `cmh_local` etcd+MinIO+Milvus；未改动共享 `cm_dev` 数据卷/数据库。
+- **状态**：`passed`
+- **实际修改**：
+  - 新增 `backend/app/rag/bge_m3.py`：BGE-M3 本地加载（本地权重 `embedding/bge-m3`，CUDA+FP16，CPU fallback 仅非验收）、单锁在线/离线推理、batch≤8、max_length≤512、L2 归一化、OOM 类型化并清缓存、GPU 峰值/保留/总量/加载/推理指标。
+  - 新增 `model-service/server.py`：独立 GPU 进程 stdlib HTTP 服务（不依赖 API 应用/torch 以外的 Web 框架），`/health`、`/metrics`、`/embed`，显式校验批量/长度/载荷，不记录原始文本或秘密；`model-service/requirements.txt` 记录 CUDA 运行环境依赖。
+  - 新增 `backend/app/rag/embedding.py`：远程 Embedding HTTP 客户端（校验 1024 维/有限/非零归一化向量、超时/503 OOM/不可用异常映射）、`EmbeddingGuard` 在中断时跳过向量查询、暂停批量并保留未处理项，探测成功后续跑积压。
+  - 新增 `backend/app/rag/milvus.py`：`MilvusVectorStore` 真实 Milvus 2.6.27 客户端，严格 1024 维校验、版本化实体 ID、tenant_id 过滤、COSINE HNSW 索引、to_thread + 有界超时、删除/清理 collection；`VectorSearchService` 主库先鉴权，Embedding/Milvus 超时或不可用返回 `degraded=True` 与原因不抛上层。
+  - `backend/app/core/config.py`/`main.py`：新增 EMBED_*/MILVUS_* 配置校验并在 lifespan 挂载 embedding client/guard/vector store，关闭时释放。
+  - Infra 测试栈：`deploy/compose.test.yaml` 发布 `cmh_local` Milvus 到 127.0.0.1:19530；`scripts/teststack.py`/`conftest.py` 支持 `--with-milvus`/`CMH_TEST_MILVUS=1`，启动/停止 etcd、MinIO、Milvus 并保留卷。
+  - 测试：`tests/unit/test_rag.py`（7 项：向量校验、HTTP 合约与超时/OOM、批处理暂停/探测/续跑、后端 OOM 清缓存、向量服务降级、Milvus 过滤/超时）；`tests/integration/test_m3_02_bge_real.py`（真实独立 GPU 进程：1024 维、query 单条、batch8、归一化、语义相似度、GPU 指标）；`tests/integration/test_m3_02_milvus_real.py`（真实隔离 Milvus：1024 维 COSINE HNSW 排序、租户过滤、删除隔离、超时/校验降级）；`scripts/verify.py` 新增 M3-02 与 F04 映射。
+  - 依赖：API 环境记录 `pymilvus==2.5.10`/`pandas==3.1.2`；独立 GPU 进程运行环境使用已有 CUDA 12.6 Python 3.12 环境（`machine_learn`，torch 2.6.0+cu126、transformers 4.49.0），API 主环境不导入 torch。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0，4/4 PASS。
+  2. `verify.py --task M3-02 --run-id 20261223-093539-m3-02` → exit 0；**411/411 通过**（0 失败/0 跳过，耗时约 292.5s；含真实 GPU 服务与真实 Milvus 测试）。
+  3. `verify.py --fault F04 --run-id 20261223-093800-f04` → exit 0；**3/3 通过**（约 3.5s，受控 OOM 替身，未实际耗尽显存）。
+  4. 真实 GPU 指标重采（`gpu-metrics.txt`）：device=NVIDIA GeForce RTX 4070 Laptop GPU；torch=2.6.0+cu126；load_ms=18011.6；query_ms=252.3；batch8_ms=16.6；max_allocated_mb=1095.67；max_reserved_mb=1112.0；total_mb=8187.5；语义相似度同题 0.7395 > 鼠标 0.4660。
+- **边界与遗留**：尚未实现双路 RRF/ES+Milvus 融合、Neo4j 按需图谱、候选 SQL 补查（M3-03）；向量缓存/复用与真实双目标 Worker 补偿（M3-06）；真实索引消费者未写入 Milvus；向量未接入聊天路径；未做 GPU 并发压测/多卡；F04 为受控 OOM 替身；隔离测试栈已停止且卷保留；共享 `cm_dev` 未改动。
+- **下一步**：`M3-03`（双路 RRF、按需 Neo4j、候选补查；A07、F05）前置 M3-01+M3-02 已满足。复验：`verify.py --task M3-02`、`--fault F04`。

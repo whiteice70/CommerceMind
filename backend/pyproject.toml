@@ -28,6 +28,7 @@ dependencies = [
   "redis==5.2.1",
   "aiokafka==0.15.0",
   "celery==5.5.3",
+  "pymilvus==2.5.10",
 ]
 
 [project.optional-dependencies]

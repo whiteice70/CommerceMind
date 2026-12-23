@@ -58,6 +58,8 @@ def isolated_test_env() -> dict[str, str]:
         flags.append("--with-kafka")
     if os.environ.get("CMH_TEST_ES") == "1":
         flags.append("--with-es")
+    if os.environ.get("CMH_TEST_MILVUS") == "1":
+        flags.append("--with-milvus")
     run_teststack("up", extra_args=flags)
     try:
         yield env

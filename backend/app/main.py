@@ -17,6 +17,7 @@ from app.agent import build_guide_graph, open_checkpoint_runtime
 from app.commerce import ProductBatchService, ProductDetailCache
 from app.core.config import Settings, get_settings
 from app.observability import ApiTelemetry
+from app.rag import EmbeddingGuard, MilvusVectorStore, RemoteEmbeddingClient
 from app.search import ElasticProductSearch
 from app.iam import (
     AuthService,
@@ -79,6 +80,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             env=active_settings.app_env,
         )
         app.state.product_search = ElasticProductSearch.from_settings(active_settings)
+        app.state.embedding_client = RemoteEmbeddingClient.from_settings(active_settings)
+        app.state.embedding_guard = EmbeddingGuard(
+            app.state.embedding_client,
+            batch_size=active_settings.embed_batch,
+            probe_timeout_sec=active_settings.embed_probe_timeout_sec,
+        )
+        app.state.vector_store = MilvusVectorStore.from_settings(active_settings)
         try:
             checkpoint_runtime = await open_checkpoint_runtime(active_settings)
             app.state.checkpoint_runtime = checkpoint_runtime
@@ -118,6 +126,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             search = getattr(app.state, "product_search", None)
             if search is not None:
                 await search.aclose()
+            vector_store = getattr(app.state, "vector_store", None)
+            if vector_store is not None:
+                await vector_store.close()
+            embedding_client = getattr(app.state, "embedding_client", None)
+            if embedding_client is not None:
+                await embedding_client.aclose()
             cache = getattr(app.state, "cache", None)
             if cache is not None:
                 await cache.aclose()

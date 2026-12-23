@@ -121,6 +121,21 @@ class Settings(BaseSettings):
     celery_broker_url: SecretStr = SecretStr("redis://redis-cache:6379/2")
     celery_result_backend: str = "rpc://"
     celery_task_always_eager: bool = False
+    # BGE-M3 GPU model service and Milvus vector store (separate GPU process).
+    embed_service_url: str = "http://127.0.0.1:8091"
+    embed_model: str = "BAAI/bge-m3"
+    embed_model_path: str = "embedding/bge-m3"
+    embed_dim: int = Field(default=1024, ge=1, le=4096)
+    embed_batch: int = Field(default=8, ge=1, le=64)
+    embed_max_length: int = Field(default=512, ge=16, le=2048)
+    embed_timeout_sec: float = Field(default=5.0, gt=0, le=60)
+    embed_probe_timeout_sec: float = Field(default=2.0, gt=0, le=30)
+    milvus_uri: str = "http://milvus:19530"
+    milvus_token: SecretStr = SecretStr("")
+    milvus_collection: str = "cm_product_vectors_v1"
+    milvus_timeout_sec: float = Field(default=2.0, gt=0, le=30)
+    milvus_search_limit: int = Field(default=50, ge=1, le=200)
+
     # Model gateway concurrency/paid-call switches. Defaults stay fixture and
     # paid calls disabled; API keys are optional and never logged.
     llm_global_limit: int = Field(default=4, ge=1, le=64)
@@ -215,6 +230,14 @@ class Settings(BaseSettings):
             raise ValueError(
                 "OUTBOX_DB_USER must differ from PG_USER and PG_MIGRATOR_USER"
             )
+        if self.embed_dim != 1024:
+            raise ValueError("EMBED_DIM must be 1024 for BGE-M3 dense vectors")
+        if not self.milvus_collection.replace("_", "").isalnum() or self.milvus_collection[0].isdigit():
+            raise ValueError("MILVUS_COLLECTION must be an identifier")
+        if not (self.embed_service_url.startswith("http://") or self.embed_service_url.startswith("https://")):
+            raise ValueError("EMBED_SERVICE_URL must be http(s)")
+        if not (self.milvus_uri.startswith("http://") or self.milvus_uri.startswith("https://")):
+            raise ValueError("MILVUS_URI must be http(s)")
         if self.model_mode not in {"fixture", "live"}:
             raise ValueError("MODEL_MODE must be fixture or live")
         if not (self.llm_global_limit >= self.llm_tenant_limit >= self.llm_user_limit):

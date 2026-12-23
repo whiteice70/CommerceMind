@@ -705,3 +705,26 @@
   3. `verify.py --fault F05 --run-id 20261223-095700-f05` → exit 0；**3/3 通过**（约 71.9s，真实栈 8 组合 + 单元组合）。
 - **边界与遗留**：未实现知识切片/发布/引用（M3-04）与 F20；未实现向量复用/候选缓存/真实双目标 Worker 恢复（M3-06）；精排默认关闭；本轮只读检索服务未接入聊天工具主图（M4-02）；未做 M3-05 大规模质量评估与负载压测；F05 按适配器注入关闭三路而非真实网络故障；隔离测试栈已停止且卷保留；共享 `cm_dev` 未改动。
 - **下一步**：`M3-04`（知识切片、发布、引用；F20）前置 M3-03 已满足。复验：`verify.py --task M3-03`、`--fault F05`。
+
+## 2026-12-23 12:05 (GMT+8) — M3-04 / 20261223-120500-m3-04
+
+- **任务与轮次**：`M3-04` 知识切片、发布、引用（验收：过期撤回立即不可引用，索引滞后时不推荐旧政策；F20）/ `20261223-120500-m3-04` / 2026-12-23 12:05:00 +08:00
+- **前置复核**：`M3-03` 已 passed；开工时 `main=origin/main=9e258b5`。未改共享 `cm_dev`、数据卷或 `cm_mvp`；隔离 `cmh_local` 仅使用既有测试卷并在验收结束后停止（数据卷保留）。
+- **状态**：`passed`
+- **实际修改**：
+  - 新增迁移 `0010_knowledge.py`：`knowledge.documents`（草稿/发布/撤回，当前版本号，撤回时间）、`knowledge.document_versions`（不可变版本、原件 MinIO key、SHA-256、内容类型/字节数、公开或内部可见性、类目/SKU/地区/渠道适用范围、生效起止、发布人）、`knowledge.chunks`（chunk_id、文档版本、序号、页码、标题、正文、嵌入文本、≤512 token 计数）；三表强制 RLS（cm_app 租户策略、cm_job_runner 只读租户策略），cm_app 仅所需 DML，无 DELETE。
+  - 新增 `backend/app/knowledge/chunking.py`：保守 token 估算、UTF-8 文本/Markdown 校验、按分页符与 Markdown 标题分节、450 token 上限与 60 token 重叠、页码/标题元数据、嵌入前缀（标题+小节）截断保证 ≤512 token。
+  - 新增 `backend/app/knowledge/storage.py`：`S3DocumentStore` 以受限 `cm-docs` 账号、SigV4 路径式请求读写 `cm-documents` 原始文档；严格校验不可变版本化对象 key，错误不泄漏凭据；`get`/`put` 类型化错误。
+  - 新增 `backend/app/knowledge/service.py`：`KnowledgeService` 草稿创建、发布（operator/tenant_admin 限权；MinIO 存原件；插入不可变版本与切片；递增当前版本；同事务写入 `knowledge.published` Outbox 与 `search_docs`/`milvus_vectors` 两个 upsert 作业并返回发布版本与作业号）、幂等撤回（新版本号、`knowledge.withdrawn`、两个 delete 作业）、当前发布版本切片读取；权威回表核验按租户/当前版本/生效窗口/适用范围/可见性过滤并按查询维度严格匹配；有界 SQL 补查（参数化、1s statement_timeout、LIMIT≤50）；`fetch_valid_chunks` 与 `search_valid_chunks`。
+  - 新增 `backend/app/knowledge/index.py`：`KnowledgeIndexer` 将当前发布版本切片写入真实 ES 知识索引与 Milvus 知识集合；嵌入暂停时已索引 BM25 切片并保留未处理向量计数，不丢任务。
+  - 新增 `backend/app/knowledge/retrieval.py`：`KnowledgeRetrievalService` 并行 ES BM25 与 BGE-M3→Milvus（各最多 50），按 `chunk_id` RRF `1/(60+rank)` 融合；候选 ≤30 逐条权威回表，过期/撤回/旧版本/越权切片剔除；不足时用有界 SQL 补查并标记 `+sql_supplement`；三路皆失效走 SQL fallback 标记 `degraded/exhaustive=False`；无有效证据返回 `handoff=True, handoff_reason="no_evidence"`；提供 `verify_citation` 供结果校验复用。consumer 仅公开切片，support/operator/tenant_admin 可检索内部切片。
+  - 扩展 `backend/app/rag/milvus.py`：知识切片独立 collection 的版本化写入与带 `entity_type="knowledge_chunk"` 过滤的检索；`backend/app/search/elastic.py`：独立严格映射知识索引（`cm-knowledge-v1`）的写入、按租户与可见性过滤的 BM25 召回；`backend/app/search/__init__.py` 导出。
+  - 扩展 `backend/app/workers/jobs.py`：`knowledge.*` 事件映射双目标作业；知识作业执行前核对文档发布状态、当前版本与源版本，快照切片数量后按版本条件写入目标表。
+  - 扩展 `backend/app/core/config.py`：`DOCS_S3_*`、`KNOWLEDGE_*` 配置校验（独立 ES 索引/独立 Milvus 集合、切片重叠小于上限、目标≤核验上限、bucket/endpoint 校验）；`backend/app/main.py` 生命周期挂载知识存储/服务/索引器/检索服务并关闭。
+  - 测试：`tests/unit/test_knowledge.py`（7 项：切片分页/标题/重叠/512 上限与非法输入、SigV4 PUT/GET 与 404/403/非法 key、RRF/回表/补查/可见性/单路/三路降级、F20 替身过期/新版本引用、索引器部分向量暂停与续跑、知识事件双目标）；`tests/integration/test_m3_04_knowledge_real.py`（2 项，真实隔离 PostgreSQL+MinIO+ES+Milvus+BGE-M3 GPU：发布/切片/MinIO 原件/Outbox/双作业/索引引用/租户与适用范围隔离/内部可见性/撤权；F20 过期与撤回未同步立即剔除并转人工、新版本索引滞后 SQL 返回新版、新索引发布后引用正确版本）；`scripts/verify.py` 新增 M3-04 与 F20 映射。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0，4/4 PASS（`.harness/runs/20261223-120500-m3-04/doctor.json`）。
+  2. `verify.py --task M3-04 --run-id 20261223-120500-m3-04` → exit 0；**428/428 通过**（0 失败/0 跳过，耗时约 413.4s）。
+  3. `verify.py --fault F20 --run-id 20261223-120000-f20` → exit 0；**2/2 通过**（约 59.7s）。
+- **边界与遗留**：知识原件仅支持 UTF-8 文本/Markdown，未解析 PDF/Office；知识索引由显式索引器写入，未接入常驻 Kafka 消费者自动同步（真实双目标 Worker 恢复归 M3-06）；`workers.target_*` 对知识作业仅记录切片数量清单；未实现 M4-05 公开精确 FAQ 缓存/私有问句禁用、M4-02 聊天主图工具接入与引用校验、M3-05 质量评估/压测；共享 `cm_dev` 未应用 0010 迁移；F20 未验证真实网络分区；隔离测试栈已停止、卷保留。
+- **下一步**：`M3-06`（短时向量复用与候选缓存；A08/A19/A23，F04/F07）或 `M4-02`（主图接入工具循环、模板与校验；A10，F02/F03/F17）前置均已满足。复验：`verify.py --task M3-04`、`--fault F20`。

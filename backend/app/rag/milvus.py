@@ -18,6 +18,7 @@ from app.rag.bge_m3 import EMBED_DIM
 from app.rag.embedding import EmbeddingGuard, validate_vector
 
 _SKU_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_KNOWLEDGE_DOC_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{1,39}$")
 _ENTITY_ID_MAX = 256
 
 
@@ -243,12 +244,79 @@ class MilvusVectorStore:
         vector: Sequence[float],
         limit: int = 50,
     ) -> list[VectorHit]:
+        return await self._search(
+            tenant_id=tenant_id, vector=vector, limit=limit, entity_type=None
+        )
+
+    async def search_knowledge_chunks(
+        self,
+        *,
+        tenant_id: str,
+        vector: Sequence[float],
+        limit: int = 50,
+    ) -> list[VectorHit]:
+        return await self._search(
+            tenant_id=tenant_id,
+            vector=vector,
+            limit=limit,
+            entity_type="knowledge_chunk",
+        )
+
+    async def upsert_knowledge_chunk(
+        self,
+        *,
+        tenant_id: str,
+        document_id: str,
+        chunk_id: str,
+        version: int,
+        vector: Sequence[float],
+        content: str,
+    ) -> str:
+        tenant = _tenant_text(tenant_id)
+        if not _KNOWLEDGE_DOC_PATTERN.fullmatch(document_id):
+            raise MilvusUnavailableError("knowledge document id is invalid")
+        chunk = _sku_text(chunk_id)
+        if isinstance(version, bool) or not isinstance(version, int) or version <= 0:
+            raise MilvusUnavailableError("vector version must be positive")
+        checked = validate_vector(list(vector), dim=self._dim)
+        if not isinstance(content, str) or not content.strip():
+            raise MilvusUnavailableError("vector content is invalid")
+        doc_id = f"{tenant}:{chunk}:v{version}"
+        if len(doc_id) > _ENTITY_ID_MAX:
+            raise MilvusUnavailableError("vector entity id is too long")
+        await self.ensure_collection()
+        row = {
+            "id": doc_id,
+            "tenant_id": tenant,
+            "entity_type": "knowledge_chunk",
+            "entity_id": chunk,
+            "version": version,
+            "dense_vector": list(checked),
+            "content": content[:4000],
+            "deleted": False,
+        }
+        await self._call(self._get_client().upsert, collection_name=self._collection, data=[row])
+        return doc_id
+
+    async def _search(
+        self,
+        *,
+        tenant_id: str,
+        vector: Sequence[float],
+        limit: int,
+        entity_type: str | None,
+    ) -> list[VectorHit]:
         tenant = _tenant_text(tenant_id)
         checked = validate_vector(list(vector), dim=self._dim)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
             raise MilvusUnavailableError("vector search limit must be in [1, 200]")
         await self.ensure_collection()
-        filter_expr = f'tenant_id == "{tenant}" and deleted == false'
+        conditions = [f'tenant_id == "{tenant}"', "deleted == false"]
+        if entity_type is not None:
+            if not entity_type.replace("_", "").isalnum():
+                raise MilvusUnavailableError("vector entity type is invalid")
+            conditions.append(f'entity_type == "{entity_type}"')
+        filter_expr = " and ".join(conditions)
         raw = await self._call(
             self._get_client().search,
             collection_name=self._collection,

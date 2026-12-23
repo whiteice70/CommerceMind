@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 from urllib.parse import quote
 
 import httpx
@@ -128,6 +128,225 @@ def build_search_query(
         "sort": ["_score", {"sku_id": "asc"}],
         "_source": ["sku_id"],
     }
+
+
+def build_knowledge_index_mapping() -> dict[str, Any]:
+    return {
+        "settings": {"number_of_shards": 1, "number_of_replicas": 0},
+        "mappings": {
+            "dynamic": "strict",
+            "properties": {
+                "tenant_id": {"type": "keyword"},
+                "chunk_id": {"type": "keyword"},
+                "document_id": {"type": "keyword"},
+                "version": {"type": "integer"},
+                "chunk_index": {"type": "integer"},
+                "page": {"type": "integer"},
+                "heading": {"type": "text"},
+                "title": {"type": "text"},
+                "content": {"type": "text"},
+                "visibility": {"type": "keyword"},
+                "scope_categories": {"type": "keyword"},
+                "scope_skus": {"type": "keyword"},
+                "scope_regions": {"type": "keyword"},
+                "scope_channels": {"type": "keyword"},
+                "effective_from": {"type": "date"},
+                "effective_until": {"type": "date"},
+            },
+        },
+    }
+
+
+def build_knowledge_search_query(
+    *,
+    tenant_id: str,
+    query: str,
+    allowed_visibilities: list[str],
+    size: int,
+) -> dict[str, Any]:
+    filters: list[dict[str, Any]] = [{"term": {"tenant_id": tenant_id}}]
+    if allowed_visibilities:
+        filters.append({"terms": {"visibility": list(allowed_visibilities)}})
+    return {
+        "size": size,
+        "query": {
+            "bool": {
+                "filter": filters,
+                "must": [
+                    {
+                        "multi_match": {
+                            "query": query,
+                            "fields": ["content^2", "title", "heading"],
+                            "type": "best_fields",
+                        }
+                    }
+                ],
+            }
+        },
+        "sort": ["_score", {"chunk_id": "asc"}],
+        "_source": ["chunk_id"],
+    }
+
+
+class ElasticKnowledgeSearch:
+    """Knowledge chunk BM25 recall over a separate strict cm-* index."""
+
+    def __init__(
+        self,
+        *,
+        es_url: str,
+        username: str,
+        password: str,
+        index: str = "cm-knowledge-v1",
+        timeout_sec: float = 1.5,
+        enabled: bool = True,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        if not _INDEX_PATTERN.fullmatch(index):
+            raise ValueError("knowledge index must match cm-* lowercase name")
+        if username == "elastic":
+            raise ValueError("search runtime must use restricted app user")
+        if not es_url.startswith(("http://", "https://")):
+            raise ValueError("ES_URL must be http(s)")
+        self._index = index
+        self._timeout = timeout_sec
+        self._enabled = enabled
+        self._client = httpx.AsyncClient(
+            base_url=es_url.rstrip("/"),
+            auth=httpx.BasicAuth(username, password),
+            timeout=httpx.Timeout(timeout_sec),
+            trust_env=False,
+            transport=transport,
+        )
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "ElasticKnowledgeSearch":
+        return cls(
+            es_url=settings.es_url,
+            username=settings.es_app_user,
+            password=settings.es_app_password.get_secret_value(),
+            index=settings.knowledge_search_index,
+            timeout_sec=settings.search_timeout_sec,
+            enabled=settings.search_enabled,
+        )
+
+    @property
+    def index(self) -> str:
+        return self._index
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            response = await self._client.request(method, path, **kwargs)
+        except (httpx.HTTPError, asyncio.TimeoutError) as exc:
+            raise SearchBackendError(type(exc).__name__) from exc
+        return response
+
+    async def ensure_index(self) -> bool:
+        response = await self._request("HEAD", f"/{self._index}")
+        if response.status_code == 200:
+            return False
+        if response.status_code != 404:
+            raise SearchBackendError(f"HEAD status {response.status_code}")
+        created = await self._request(
+            "PUT", f"/{self._index}", json=build_knowledge_index_mapping()
+        )
+        if created.status_code in (200, 201):
+            return True
+        if created.status_code == 400 and "resource_already_exists_exception" in created.text:
+            return False
+        raise SearchBackendError(f"create status {created.status_code}")
+
+    async def delete_index(self) -> None:
+        response = await self._request("DELETE", f"/{self._index}")
+        if response.status_code not in (200, 404):
+            raise SearchBackendError(f"delete status {response.status_code}")
+
+    async def index_chunk(
+        self,
+        *,
+        tenant_id: str,
+        chunk_id: str,
+        document_id: str,
+        version: int,
+        chunk_index: int,
+        page: int,
+        heading: str | None,
+        title: str,
+        content: str,
+        visibility: str,
+        scope_categories: Sequence[str],
+        scope_skus: Sequence[str],
+        scope_regions: Sequence[str],
+        scope_channels: Sequence[str],
+        effective_from: str,
+        effective_until: str | None,
+    ) -> None:
+        document = {
+            "tenant_id": tenant_id,
+            "chunk_id": chunk_id,
+            "document_id": document_id,
+            "version": int(version),
+            "chunk_index": int(chunk_index),
+            "page": int(page),
+            "heading": heading or "",
+            "title": title,
+            "content": content,
+            "visibility": visibility,
+            "scope_categories": list(scope_categories),
+            "scope_skus": list(scope_skus),
+            "scope_regions": list(scope_regions),
+            "scope_channels": list(scope_channels),
+            "effective_from": effective_from,
+            "effective_until": effective_until,
+        }
+        doc_id = quote(f"{tenant_id}:{chunk_id}", safe="")
+        response = await self._request(
+            "PUT",
+            f"/{self._index}/_doc/{doc_id}",
+            params={"refresh": "wait_for"},
+            json=document,
+        )
+        if response.status_code not in (200, 201):
+            raise SearchBackendError(f"index status {response.status_code}")
+
+    async def search_chunk_ids(
+        self,
+        *,
+        tenant_id: str,
+        query: str,
+        allowed_visibilities: Sequence[str],
+        size: int = 50,
+    ) -> list[str]:
+        if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 50:
+            raise SearchBackendError("knowledge search size is invalid")
+        body = build_knowledge_search_query(
+            tenant_id=tenant_id,
+            query=query,
+            allowed_visibilities=list(allowed_visibilities),
+            size=size,
+        )
+        response = await self._request(
+            "POST", f"/{self._index}/_search", json=body,
+            params={"track_total_hits": "false"},
+        )
+        if response.status_code != 200:
+            raise SearchBackendError(f"search status {response.status_code}")
+        try:
+            payload = response.json()
+            hits = payload["hits"]["hits"]
+            chunk_ids: list[str] = []
+            for hit in hits:
+                chunk_id = hit["_source"]["chunk_id"]
+                if not isinstance(chunk_id, str):
+                    raise ValueError("bad chunk id")
+                if chunk_id not in chunk_ids:
+                    chunk_ids.append(chunk_id)
+            return chunk_ids
+        except (KeyError, TypeError, ValueError) as exc:
+            raise SearchBackendError("malformed knowledge search response") from exc
 
 
 class ElasticProductSearch:

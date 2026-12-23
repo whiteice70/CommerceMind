@@ -136,6 +136,23 @@ class Settings(BaseSettings):
     milvus_timeout_sec: float = Field(default=2.0, gt=0, le=30)
     milvus_search_limit: int = Field(default=50, ge=1, le=200)
 
+    # Knowledge documents: originals in MinIO (cm-documents), chunks in
+    # PostgreSQL, knowledge ES index and a separate Milvus collection.
+    docs_s3_endpoint: str = "http://minio:9000"
+    docs_s3_access_key: str = "cm-docs"
+    docs_s3_secret_key: SecretStr = SecretStr("")
+    docs_s3_bucket: str = "cm-documents"
+    docs_s3_timeout_sec: float = Field(default=2.0, gt=0, le=30)
+    knowledge_search_index: str = "cm-knowledge-v1"
+    knowledge_milvus_collection: str = "cm_knowledge_vectors_v1"
+    knowledge_chunk_tokens: int = Field(default=450, ge=100, le=480)
+    knowledge_chunk_overlap: int = Field(default=60, ge=0, le=200)
+    knowledge_max_document_bytes: int = Field(
+        default=1_000_000, ge=1024, le=5_000_000
+    )
+    knowledge_verify_limit: int = Field(default=30, ge=1, le=50)
+    knowledge_target_limit: int = Field(default=5, ge=1, le=20)
+
     # On-demand Neo4j compatibility graph and hybrid retrieval budgets.
     neo4j_uri: str = "bolt://neo4j:7687"
     neo4j_user: str = "neo4j"
@@ -260,6 +277,22 @@ class Settings(BaseSettings):
             raise ValueError("ES_APP_USER must be the restricted search role, not elastic")
         if not isinstance(self.search_index, str) or not self.search_index.startswith("cm-") or not all(c.islower() or c.isdigit() or c == "-" for c in self.search_index):
             raise ValueError("SEARCH_INDEX must be a lowercase cm-* index name")
+        if not isinstance(self.knowledge_search_index, str) or not self.knowledge_search_index.startswith("cm-") or not all(c.islower() or c.isdigit() or c == "-" for c in self.knowledge_search_index):
+            raise ValueError("KNOWLEDGE_SEARCH_INDEX must be a lowercase cm-* index name")
+        if self.knowledge_search_index == self.search_index:
+            raise ValueError("KNOWLEDGE_SEARCH_INDEX must differ from SEARCH_INDEX")
+        if not self.knowledge_milvus_collection or not self.knowledge_milvus_collection.replace("_", "").isalnum() or self.knowledge_milvus_collection[0].isdigit():
+            raise ValueError("KNOWLEDGE_MILVUS_COLLECTION must be an identifier")
+        if self.knowledge_milvus_collection == self.milvus_collection:
+            raise ValueError("KNOWLEDGE_MILVUS_COLLECTION must differ from MILVUS_COLLECTION")
+        if self.knowledge_chunk_overlap >= self.knowledge_chunk_tokens:
+            raise ValueError("KNOWLEDGE_CHUNK_OVERLAP must be smaller than KNOWLEDGE_CHUNK_TOKENS")
+        if self.knowledge_target_limit > self.knowledge_verify_limit:
+            raise ValueError("KNOWLEDGE_TARGET_LIMIT must not exceed KNOWLEDGE_VERIFY_LIMIT")
+        if not self.docs_s3_bucket.startswith("cm-") or not self.docs_s3_bucket.replace("-", "").isalnum():
+            raise ValueError("DOCS_S3_BUCKET must be a cm-* bucket name")
+        if not (self.docs_s3_endpoint.startswith("http://") or self.docs_s3_endpoint.startswith("https://")):
+            raise ValueError("DOCS_S3_ENDPOINT must be http(s)")
         if self.es_url not in ("http://elasticsearch:9200",) and not (self.es_url.startswith("http://") or self.es_url.startswith("https://")):
             raise ValueError("ES_URL must be http(s)")
         if self.job_runner_db_user != "cm_job_runner":

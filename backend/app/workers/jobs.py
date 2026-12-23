@@ -61,7 +61,7 @@ def _now() -> datetime:
 
 
 def target_for_event(event_type: str) -> tuple[str, ...]:
-    if event_type.startswith("product."):
+    if event_type.startswith("product.") or event_type.startswith("knowledge."):
         return TARGETS
     return ()
 
@@ -292,7 +292,17 @@ async def _apply_target(
         )
     ).first()
     payload_column = "document" if claim.target == "search_docs" else "vector"
-    payload = snapshot if claim.target == "search_docs" else {"text": snapshot.get("title", ""), "price_minor": snapshot.get("price_minor")}
+    if claim.target == "search_docs":
+        payload = snapshot
+    elif "document_id" in snapshot:
+        payload = {
+            "text": snapshot.get("title", ""),
+            "document_id": snapshot.get("document_id"),
+            "version": snapshot.get("version"),
+            "chunk_count": snapshot.get("chunk_count", 0),
+        }
+    else:
+        payload = {"text": snapshot.get("title", ""), "price_minor": snapshot.get("price_minor")}
     if claim.operation == "delete":
         if existing is not None and (existing[1] or int(existing[0]) > claim.source_version):
             return False, bool(existing[1])
@@ -393,18 +403,60 @@ async def execute_claim(
             tenant = (await session.execute(text("SELECT status FROM iam.tenants WHERE id = :t"), {"t": claim.tenant_id})).first()
             if tenant is None or tenant[0] != "active":
                 rejection = "TenantNotActive"
-            tomb = (
-                await session.execute(
-                    text("SELECT deleted_version FROM workers.product_tombstones WHERE tenant_id = :t AND sku_id = :e"),
-                    {"t": claim.tenant_id, "e": claim.entity_id},
-                )
-            ).first()
-            if rejection is None and tomb is not None:
-                deleted_version = int(tomb[0])
+            if rejection is None and claim.entity_type == "product":
+                tomb = (
+                    await session.execute(
+                        text("SELECT deleted_version FROM workers.product_tombstones WHERE tenant_id = :t AND sku_id = :e"),
+                        {"t": claim.tenant_id, "e": claim.entity_id},
+                    )
+                ).first()
+                if tomb is not None:
+                    deleted_version = int(tomb[0])
+                    if claim.operation == "upsert":
+                        rejection = "Tombstoned"
+                    elif claim.source_version < deleted_version:
+                        rejection = "Tombstoned"
+            if rejection is None and claim.entity_type == "knowledge":
+                document = (
+                    await session.execute(
+                        text(
+                            "SELECT d.status, d.current_version, v.title "
+                            "FROM knowledge.documents d JOIN knowledge.document_versions v "
+                            "ON v.tenant_id = d.tenant_id AND v.document_id = d.document_id "
+                            "AND v.version = d.current_version "
+                            "WHERE d.tenant_id = :t AND d.document_id = :e"
+                        ),
+                        {"t": claim.tenant_id, "e": claim.entity_id},
+                    )
+                ).first()
                 if claim.operation == "upsert":
-                    rejection = "Tombstoned"
-                elif claim.source_version < deleted_version:
-                    rejection = "Tombstoned"
+                    if document is None:
+                        rejection = "DocumentMissing"
+                    elif document[0] != "published":
+                        rejection = "DocumentNotActive"
+                    elif int(document[1]) != claim.source_version:
+                        rejection = "StaleVersion"
+                    else:
+                        chunk_count = (
+                            await session.execute(
+                                text(
+                                    "SELECT count(*) FROM knowledge.chunks "
+                                    "WHERE tenant_id = :t AND document_id = :e AND version = :v"
+                                ),
+                                {
+                                    "t": claim.tenant_id,
+                                    "e": claim.entity_id,
+                                    "v": claim.source_version,
+                                },
+                            )
+                        ).scalar_one()
+                        snapshot = {
+                            "document_id": claim.entity_id,
+                            "title": document[2],
+                            "version": claim.source_version,
+                            "chunk_count": int(chunk_count),
+                            "status": document[0],
+                        }
             if rejection is None and claim.entity_type == "product":
                 product = (
                     await session.execute(

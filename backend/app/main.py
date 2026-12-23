@@ -16,9 +16,15 @@ from app.api.errors import install_error_handlers
 from app.agent import build_guide_graph, open_checkpoint_runtime
 from app.commerce import ProductBatchService, ProductDetailCache
 from app.core.config import Settings, get_settings
+from app.knowledge import (
+    KnowledgeIndexer,
+    KnowledgeRetrievalService,
+    KnowledgeService,
+    S3DocumentStore,
+)
 from app.observability import ApiTelemetry
 from app.rag import EmbeddingGuard, MilvusVectorStore, Neo4jGraphStore, RemoteEmbeddingClient
-from app.search import ElasticProductSearch
+from app.search import ElasticKnowledgeSearch, ElasticProductSearch
 from app.iam import (
     AuthService,
     CsrfTokenService,
@@ -87,7 +93,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             probe_timeout_sec=active_settings.embed_probe_timeout_sec,
         )
         app.state.vector_store = MilvusVectorStore.from_settings(active_settings)
+        app.state.knowledge_vector_store = MilvusVectorStore(
+            uri=active_settings.milvus_uri,
+            collection=active_settings.knowledge_milvus_collection,
+            token=active_settings.milvus_token.get_secret_value(),
+            timeout_sec=active_settings.milvus_timeout_sec,
+            dim=active_settings.embed_dim,
+        )
         app.state.graph_store = Neo4jGraphStore.from_settings(active_settings)
+        try:
+            app.state.document_store = S3DocumentStore.from_settings(active_settings)
+        except ValueError:
+            app.state.document_store = None
+        app.state.knowledge_search = ElasticKnowledgeSearch.from_settings(active_settings)
+        app.state.knowledge_service = KnowledgeService(
+            session_factory,
+            app.state.document_store,
+            chunk_max_tokens=active_settings.knowledge_chunk_tokens,
+            chunk_overlap_tokens=active_settings.knowledge_chunk_overlap,
+            max_document_bytes=active_settings.knowledge_max_document_bytes,
+        )
+        app.state.knowledge_indexer = KnowledgeIndexer(
+            knowledge=app.state.knowledge_service,
+            es_search=app.state.knowledge_search,
+            embedding_guard=app.state.embedding_guard,
+            vector_store=app.state.knowledge_vector_store,
+        )
+        app.state.knowledge_retrieval = KnowledgeRetrievalService(
+            knowledge=app.state.knowledge_service,
+            es_search=app.state.knowledge_search,
+            embedding_guard=app.state.embedding_guard,
+            vector_store=app.state.knowledge_vector_store,
+            route_timeout_sec=active_settings.retrieval_route_timeout_sec,
+            candidate_limit=active_settings.retrieval_candidate_limit,
+            verify_limit=active_settings.knowledge_verify_limit,
+            target_limit=active_settings.knowledge_target_limit,
+        )
         try:
             checkpoint_runtime = await open_checkpoint_runtime(active_settings)
             app.state.checkpoint_runtime = checkpoint_runtime
@@ -127,9 +168,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             search = getattr(app.state, "product_search", None)
             if search is not None:
                 await search.aclose()
+            knowledge_search = getattr(app.state, "knowledge_search", None)
+            if knowledge_search is not None:
+                await knowledge_search.aclose()
             vector_store = getattr(app.state, "vector_store", None)
             if vector_store is not None:
                 await vector_store.close()
+            knowledge_vector_store = getattr(app.state, "knowledge_vector_store", None)
+            if knowledge_vector_store is not None:
+                await knowledge_vector_store.close()
+            document_store = getattr(app.state, "document_store", None)
+            if document_store is not None:
+                await document_store.aclose()
             graph_store = getattr(app.state, "graph_store", None)
             if graph_store is not None:
                 await graph_store.close()

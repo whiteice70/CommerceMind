@@ -60,6 +60,8 @@ def isolated_test_env() -> dict[str, str]:
         flags.append("--with-es")
     if os.environ.get("CMH_TEST_MILVUS") == "1":
         flags.append("--with-milvus")
+    if os.environ.get("CMH_TEST_GRAPH") == "1":
+        flags.append("--with-graph")
     run_teststack("up", extra_args=flags)
     try:
         yield env

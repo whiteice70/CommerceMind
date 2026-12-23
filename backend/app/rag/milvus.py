@@ -168,7 +168,7 @@ class MilvusVectorStore:
                 client.load_collection(self._collection)
                 self._ready = True
 
-            await self._call(_prepare)
+            await self._call(_prepare, timeout=max(self._timeout, 10.0))
 
     async def drop_collection(self) -> None:
         """Drop the configured collection (test/maintenance cleanup only)."""

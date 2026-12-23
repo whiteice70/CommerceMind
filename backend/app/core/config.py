@@ -136,6 +136,16 @@ class Settings(BaseSettings):
     milvus_timeout_sec: float = Field(default=2.0, gt=0, le=30)
     milvus_search_limit: int = Field(default=50, ge=1, le=200)
 
+    # On-demand Neo4j compatibility graph and hybrid retrieval budgets.
+    neo4j_uri: str = "bolt://neo4j:7687"
+    neo4j_user: str = "neo4j"
+    neo4j_password: SecretStr = SecretStr("")
+    neo4j_timeout_sec: float = Field(default=2.0, gt=0, le=30)
+    retrieval_route_timeout_sec: float = Field(default=1.5, gt=0, le=30)
+    retrieval_candidate_limit: int = Field(default=50, ge=1, le=50)
+    retrieval_verify_limit: int = Field(default=30, ge=1, le=30)
+    retrieval_target_limit: int = Field(default=5, ge=1, le=50)
+
     # Model gateway concurrency/paid-call switches. Defaults stay fixture and
     # paid calls disabled; API keys are optional and never logged.
     llm_global_limit: int = Field(default=4, ge=1, le=64)
@@ -230,6 +240,10 @@ class Settings(BaseSettings):
             raise ValueError(
                 "OUTBOX_DB_USER must differ from PG_USER and PG_MIGRATOR_USER"
             )
+        if not (self.neo4j_uri.startswith("bolt://") or self.neo4j_uri.startswith("neo4j://") or self.neo4j_uri.startswith("bolt+s://")):
+            raise ValueError("NEO4J_URI must use bolt/neo4j scheme")
+        if self.retrieval_target_limit > self.retrieval_verify_limit or self.retrieval_verify_limit > self.retrieval_candidate_limit:
+            raise ValueError("retrieval limits must satisfy candidate >= verify >= target")
         if self.embed_dim != 1024:
             raise ValueError("EMBED_DIM must be 1024 for BGE-M3 dense vectors")
         if not self.milvus_collection.replace("_", "").isalnum() or self.milvus_collection[0].isdigit():

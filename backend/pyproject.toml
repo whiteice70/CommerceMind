@@ -29,6 +29,7 @@ dependencies = [
   "aiokafka==0.15.0",
   "celery==5.5.3",
   "pymilvus==2.5.10",
+  "neo4j==5.28.1",
 ]
 
 [project.optional-dependencies]

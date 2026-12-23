@@ -18,6 +18,20 @@ from .embedding import (
     RemoteEmbeddingClient,
     validate_vector,
 )
+from .graph import (
+    CompatibilityOutcome,
+    GraphError,
+    GraphTimeoutError,
+    GraphUnavailableError,
+    Neo4jGraphStore,
+)
+from .retrieval import (
+    HybridSearchRequest,
+    HybridSearchResult,
+    HybridSearchService,
+    RouteStatus,
+    reciprocal_rank_fusion,
+)
 from .milvus import (
     MilvusError,
     MilvusTimeoutError,
@@ -35,4 +49,7 @@ __all__ = [
     "MAX_BATCH", "MAX_INPUT_TOKENS", "MilvusError", "MilvusTimeoutError",
     "MilvusUnavailableError", "MilvusVectorStore", "RemoteEmbeddingClient",
     "VectorHit", "VectorSearchResult", "VectorSearchService", "validate_vector",
+    "CompatibilityOutcome", "GraphError", "GraphTimeoutError", "GraphUnavailableError",
+    "Neo4jGraphStore", "HybridSearchRequest", "HybridSearchResult", "HybridSearchService",
+    "RouteStatus", "reciprocal_rank_fusion",
 ]

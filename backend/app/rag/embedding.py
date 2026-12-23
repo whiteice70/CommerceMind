@@ -238,6 +238,11 @@ class EmbeddingGuard:
             remaining = remaining[len(chunk):]
         return BatchEmbeddingOutcome(tuple(processed), (), False, None)
 
+    def note_failure(self, reason: str) -> None:
+        """Mark vector path unavailable after an outer route timeout."""
+        self.paused = True
+        self.reason = reason
+
     async def probe_and_resume(self, sample_text: str = "查询恢复探测") -> bool:
         try:
             await self._client.embed(

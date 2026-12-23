@@ -2,6 +2,10 @@
 # Keeps PostgreSQL/Redis/Kafka off host ports for the development stack; only
 # this explicit override publishes test endpoints on loopback for host tests.
 services:
+  neo4j:
+    ports:
+      - "127.0.0.1:${NEO4J_TEST_BROWSER_PORT:-17474}:7474"
+      - "127.0.0.1:${NEO4J_TEST_BOLT_PORT:-17687}:7687"
   milvus:
     ports:
       - "127.0.0.1:${MILVUS_TEST_PORT:-19530}:19530"

@@ -17,7 +17,7 @@ from app.agent import build_guide_graph, open_checkpoint_runtime
 from app.commerce import ProductBatchService, ProductDetailCache
 from app.core.config import Settings, get_settings
 from app.observability import ApiTelemetry
-from app.rag import EmbeddingGuard, MilvusVectorStore, RemoteEmbeddingClient
+from app.rag import EmbeddingGuard, MilvusVectorStore, Neo4jGraphStore, RemoteEmbeddingClient
 from app.search import ElasticProductSearch
 from app.iam import (
     AuthService,
@@ -87,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             probe_timeout_sec=active_settings.embed_probe_timeout_sec,
         )
         app.state.vector_store = MilvusVectorStore.from_settings(active_settings)
+        app.state.graph_store = Neo4jGraphStore.from_settings(active_settings)
         try:
             checkpoint_runtime = await open_checkpoint_runtime(active_settings)
             app.state.checkpoint_runtime = checkpoint_runtime
@@ -129,6 +130,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             vector_store = getattr(app.state, "vector_store", None)
             if vector_store is not None:
                 await vector_store.close()
+            graph_store = getattr(app.state, "graph_store", None)
+            if graph_store is not None:
+                await graph_store.close()
             embedding_client = getattr(app.state, "embedding_client", None)
             if embedding_client is not None:
                 await embedding_client.aclose()

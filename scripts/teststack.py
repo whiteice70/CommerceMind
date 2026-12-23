@@ -119,7 +119,7 @@ def _wait_healthy(service: str, timeout: int = 90) -> tuple[bool, str]:
     return False, status
 
 
-def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = False, with_milvus: bool = False) -> int:
+def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = False, with_milvus: bool = False, with_graph: bool = False) -> int:
     _guard()
     config_check = _run(_compose() + ["config", "--quiet"], timeout=60)
     if config_check.returncode != 0:
@@ -136,6 +136,8 @@ def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = 
         services.append("elasticsearch")
     if with_milvus:
         services.extend(["etcd", "minio", "milvus"])
+    if with_graph:
+        services.append("neo4j")
     started = _run(_compose() + ["up", "-d", *services], timeout=480)
     if started.returncode != 0:
         print("ERROR: failed to start cmh_local services: " + ",".join(services), file=sys.stderr)
@@ -147,7 +149,7 @@ def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = 
         timeout = (
             180 if service == "kafka" else
             240 if service == "elasticsearch" else
-            300 if service == "milvus" else 90
+            300 if service in {"milvus", "neo4j"} else 90
         )
         healthy, status = _wait_healthy(service, timeout=timeout)
         if not healthy:
@@ -186,11 +188,12 @@ def _cmd_up(with_redis: bool = False, with_kafka: bool = False, with_es: bool = 
         + (" kafka_port=19092" if with_kafka else "")
         + (" es_port=19200" if with_es else "")
         + (" milvus_port=19530" if with_milvus else "")
+        + (" neo4j_bolt_port=17687" if with_graph else "")
     )
     return 0
 
 
-def _cmd_stop(with_redis: bool = False, with_kafka: bool = False, with_es: bool = False, with_milvus: bool = False) -> int:
+def _cmd_stop(with_redis: bool = False, with_kafka: bool = False, with_es: bool = False, with_milvus: bool = False, with_graph: bool = False) -> int:
     _guard()
     services = ["postgres"]
     # Stop helper services whenever a cmh_local container exists, even if the
@@ -203,6 +206,8 @@ def _cmd_stop(with_redis: bool = False, with_kafka: bool = False, with_es: bool 
         services.append("elasticsearch")
     if with_milvus or _compose_ps_q("milvus", include_stopped=True):
         services.extend(["milvus", "etcd", "minio"])
+    if with_graph or _compose_ps_q("neo4j", include_stopped=True):
+        services.append("neo4j")
     # preserve order, remove duplicates
     services = list(dict.fromkeys(services))
     completed = _run(_compose() + ["stop", *services], timeout=240)
@@ -271,6 +276,11 @@ def main(argv: list[str] | None = None) -> int:
         help="also start/stop the isolated Kafka broker (host port 19092)",
     )
     parser.add_argument(
+        "--with-graph",
+        action="store_true",
+        help="also start/stop isolated Neo4j (Bolt host port 17687)",
+    )
+    parser.add_argument(
         "--with-milvus",
         action="store_true",
         help="also start/stop isolated etcd+MinIO+Milvus (host port 19530)",
@@ -282,9 +292,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if args.action == "up":
-        return _cmd_up(with_redis=args.with_redis, with_kafka=args.with_kafka, with_es=args.with_es, with_milvus=args.with_milvus)
+        return _cmd_up(with_redis=args.with_redis, with_kafka=args.with_kafka, with_es=args.with_es, with_milvus=args.with_milvus, with_graph=args.with_graph)
     if args.action == "stop":
-        return _cmd_stop(with_redis=args.with_redis, with_kafka=args.with_kafka, with_es=args.with_es, with_milvus=args.with_milvus)
+        return _cmd_stop(with_redis=args.with_redis, with_kafka=args.with_kafka, with_es=args.with_es, with_milvus=args.with_milvus, with_graph=args.with_graph)
     if args.action == "stop-kafka":
         return _cmd_stop_kafka()
     if args.action == "start-kafka":

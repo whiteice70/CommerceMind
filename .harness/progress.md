@@ -686,3 +686,22 @@
   4. 真实 GPU 指标重采（`gpu-metrics.txt`）：device=NVIDIA GeForce RTX 4070 Laptop GPU；torch=2.6.0+cu126；load_ms=18011.6；query_ms=252.3；batch8_ms=16.6；max_allocated_mb=1095.67；max_reserved_mb=1112.0；total_mb=8187.5；语义相似度同题 0.7395 > 鼠标 0.4660。
 - **边界与遗留**：尚未实现双路 RRF/ES+Milvus 融合、Neo4j 按需图谱、候选 SQL 补查（M3-03）；向量缓存/复用与真实双目标 Worker 补偿（M3-06）；真实索引消费者未写入 Milvus；向量未接入聊天路径；未做 GPU 并发压测/多卡；F04 为受控 OOM 替身；隔离测试栈已停止且卷保留；共享 `cm_dev` 未改动。
 - **下一步**：`M3-03`（双路 RRF、按需 Neo4j、候选补查；A07、F05）前置 M3-01+M3-02 已满足。复验：`verify.py --task M3-02`、`--fault F04`。
+
+## 2026-12-23 10:00 (GMT+8) — M3-03 / 20261223-095024-m3-03
+
+- **任务与轮次**：`M3-03` 双路 RRF、按需 Neo4j、候选补查（A07、F05；普通搜索零图调用、兼容性证据不足不承诺）/ `20261223-095024-m3-03` / 2026-12-23 09:50:24 +08:00
+- **前置复核**：`M3-01`、`M3-02` 均 passed，`main=origin/main=e653556`；Docker 已恢复，新增隔离 `cmh_local` Neo4j 支持并启动真实 etcd+MinIO+Milvus+Neo4j；未改共享 `cm_dev` 数据卷/数据库。
+- **状态**：`passed`
+- **实际修改**：
+  - 新增 `backend/app/rag/graph.py`：`Neo4jGraphStore` 异步驱动（neo4j==5.28.1），按租户参数隔离，`upsert_entity`/`upsert_relation`/`clear_tenant`，`check_compatibility` 最多两跳且仅接受本租户 `approved=true` 关系；无证据/关系未审核返回 UNKNOWN，超时/不可用返回 UNKNOWN + degraded，不泄漏凭据。
+  - 新增 `backend/app/rag/retrieval.py`：`HybridSearchService`；ES 与 BGE→Milvus 并行各取50，双路可用按 RRF `1/(60+名次)` 融合、同分精确型号优先再稳定 SKU；单路保持原序；双路失效有界 SQL 回退；候选最多30批量回表核验价格/库存/可见性/规格/版本，目标5不足时有界 SQL 补查（含价格下降漏召）；`degraded`/`exhaustive` 明确区分，失败不宣称全店无货；仅显式 `compatibility_pair` 时校验引用可见后按需查图，普通搜索不调用 Neo4j，图谱仅作证据不参与商品承诺。`reciprocal_rank_fusion` 纯函数。`EmbeddingGuard.note_failure` 供路由超时标记暂停。
+  - `backend/app/rag/milvus.py`：collection 冷启动/加载超时提升到至少10s，检索仍保有界 timeout。
+  - 配置/接线/依赖：`NEO4J_*`、`RETRIEVAL_*` 配置与限额顺序校验；main 挂载 graph_store 并关闭；锁定 neo4j==5.28.1、pytz==2026.6。
+  - Infra：`deploy/compose.test.yaml` 为 `cmh_local` 发布 Neo4j Bolt 17687/Browser 17474；`scripts/teststack.py`/conftest 支持 `--with-graph`/`CMH_TEST_GRAPH=1`。
+  - 测试：`tests/unit/test_hybrid_retrieval.py`（6 项：RRF 公式/平局精确型号、8 组合 F05、隐身引用零图、证据不足不承诺、价格下降 SQL 补查、单路顺序与超时降级）；`tests/integration/test_m3_03_hybrid_real.py`（2 项，真实 PostgreSQL+ES+Milvus+Neo4j+BGE GPU：A07 双路 RRF、普通零图、两跳/不兼容/未审核/隐身引用、图谱断开降级、价格下降漏召补查；F05 真实栈三路 8 组合普通与兼容请求、租户与预算断言）；`scripts/verify.py` 新增 M3-03、F05 映射。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0，4/4 PASS。
+  2. `verify.py --task M3-03 --run-id 20261223-095024-m3-03` → exit 0；**419/419 通过**（0 失败/0 跳过，耗时约 370.0s）。
+  3. `verify.py --fault F05 --run-id 20261223-095700-f05` → exit 0；**3/3 通过**（约 71.9s，真实栈 8 组合 + 单元组合）。
+- **边界与遗留**：未实现知识切片/发布/引用（M3-04）与 F20；未实现向量复用/候选缓存/真实双目标 Worker 恢复（M3-06）；精排默认关闭；本轮只读检索服务未接入聊天工具主图（M4-02）；未做 M3-05 大规模质量评估与负载压测；F05 按适配器注入关闭三路而非真实网络故障；隔离测试栈已停止且卷保留；共享 `cm_dev` 未改动。
+- **下一步**：`M3-04`（知识切片、发布、引用；F20）前置 M3-03 已满足。复验：`verify.py --task M3-03`、`--fault F05`。

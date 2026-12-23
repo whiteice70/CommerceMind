@@ -1419,14 +1419,75 @@
       "next": "M3-03（双路 RRF、按需 Neo4j、候选补查，A07/F05）依赖 M3-01+M3-02 已满足；复验：scripts/verify.py --task M3-02；--fault F04。"
     },
     "M3-03": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261223-095024-m3-03",
+      "base_revision": "e653556",
+      "changed_paths": [
+        "backend/app/rag/graph.py",
+        "backend/app/rag/retrieval.py",
+        "backend/app/rag/__init__.py",
+        "backend/app/rag/embedding.py",
+        "backend/app/rag/milvus.py",
+        "backend/app/core/config.py",
+        "backend/app/main.py",
+        "backend/pyproject.toml",
+        "backend/requirements.lock",
+        "deploy/compose.test.yaml",
+        "scripts/teststack.py",
+        "scripts/verify.py",
+        "tests/integration/conftest.py",
+        "tests/unit/test_hybrid_retrieval.py",
+        "tests/integration/test_m3_03_hybrid_real.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261223-095024-m3-03/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m3_03",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M3-03 --run-id 20261223-095024-m3-03",
+          "exit_code": 0,
+          "passed": 419,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261223-095024-m3-03/report.md",
+          "mode": "unit+integration+real-stack"
+        },
+        {
+          "name": "verify_f05",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F05 --run-id 20261223-095700-f05",
+          "exit_code": 0,
+          "passed": 3,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261223-095700-f05/report.md",
+          "mode": "unit+integration+fault"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261223-095024-m3-03/report.md",
+        ".harness/runs/20261223-095024-m3-03/report.json",
+        ".harness/runs/20261223-095024-m3-03/junit.xml",
+        ".harness/runs/20261223-095024-m3-03/pytest-output.txt",
+        ".harness/runs/20261223-095024-m3-03/commands.log",
+        ".harness/runs/20261223-095024-m3-03/doctor.json",
+        ".harness/runs/20261223-095700-f05/report.md",
+        "backend/app/rag/retrieval.py",
+        "backend/app/rag/graph.py",
+        "tests/unit/test_hybrid_retrieval.py",
+        "tests/integration/test_m3_03_hybrid_real.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M3-01, M3-02"
+      "next": "M3-04（知识切片、发布、引用；F20）依赖 M3-03 已满足；复验：scripts/verify.py --task M3-03；--fault F05。"
     },
     "M3-04": {
       "status": "pending",

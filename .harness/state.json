@@ -1828,14 +1828,90 @@
       "next": "M4-05（公开精确 FAQ 与授权隔离，F20/F23a）前置 M3-06+M4-02 已满足，或 M3-05（检索评估与 GPU 资源保护，F06a/F21/F22）前置 M3-04+M3-06 已满足；复验：scripts/verify.py --task M4-02、--fault F02、--fault F03、--fault F17。"
     },
     "M4-05": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261224-205000-m4-05",
+      "base_revision": "28e32c6",
+      "changed_paths": [
+        "backend/migrations/versions/0012_public_faq.py",
+        "backend/app/knowledge/__init__.py",
+        "backend/app/knowledge/faq.py",
+        "backend/app/knowledge/faq_rules.py",
+        "backend/app/knowledge/service.py",
+        "backend/app/agent/graph.py",
+        "backend/app/agent/preferences.py",
+        "backend/app/agent/state.py",
+        "backend/app/agent/tool_loop.py",
+        "backend/app/core/config.py",
+        "backend/app/main.py",
+        "scripts/verify.py",
+        "tests/unit/test_public_faq.py",
+        "tests/integration/test_m4_05_public_faq_real.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-205000-m4-05/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m4_05",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M4-05 --run-id 20261224-205000-m4-05",
+          "exit_code": 0,
+          "passed": 471,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-205000-m4-05/report.md",
+          "mode": "unit+integration"
+        },
+        {
+          "name": "verify_f20",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F20 --run-id 20261224-204500-f20",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-204500-f20/report.md",
+          "mode": "unit+integration+fault"
+        },
+        {
+          "name": "verify_f23a",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F23a --run-id 20261224-210000-f23a",
+          "exit_code": 0,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-210000-f23a/report.md",
+          "mode": "unit+integration+fault"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261224-205000-m4-05/report.md",
+        ".harness/runs/20261224-205000-m4-05/report.json",
+        ".harness/runs/20261224-205000-m4-05/junit.xml",
+        ".harness/runs/20261224-205000-m4-05/pytest-output.txt",
+        ".harness/runs/20261224-205000-m4-05/doctor.json",
+        ".harness/runs/20261224-204500-f20/report.md",
+        ".harness/runs/20261224-204500-f20/report.json",
+        ".harness/runs/20261224-204500-f20/junit.xml",
+        ".harness/runs/20261224-210000-f23a/report.md",
+        ".harness/runs/20261224-210000-f23a/report.json",
+        ".harness/runs/20261224-210000-f23a/junit.xml",
+        "backend/migrations/versions/0012_public_faq.py",
+        "backend/app/knowledge/faq.py",
+        "backend/app/knowledge/faq_rules.py",
+        "backend/app/agent/preferences.py",
+        "tests/unit/test_public_faq.py",
+        "tests/integration/test_m4_05_public_faq_real.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M3-06, M4-02"
+      "next": "M3-05（检索评估与 GPU 资源保护，F06a/F21/F22）前置 M3-04+M3-06 已满足；M5-01 需 M4-05+M3-05，尚缺 M3-05；复验：scripts/verify.py --task M4-05、--fault F20、--fault F23a。"
     },
     "M3-05": {
       "status": "pending",

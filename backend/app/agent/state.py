@@ -311,8 +311,11 @@ def context_from_state(raw: Any) -> ShoppingContext | None:
     if isinstance(raw, ShoppingContext):
         return raw
     if isinstance(raw, Mapping):
+        from app.agent.preferences import strip_long_term_preferences
+
+        cleaned, _ = strip_long_term_preferences(raw)
         try:
-            return ShoppingContext.model_validate(dict(raw))
+            return ShoppingContext.model_validate(cleaned)
         except ValidationError:
             raise PatchValidationError("stored shopping_context is invalid") from None
     raise PatchValidationError("stored shopping_context is invalid")

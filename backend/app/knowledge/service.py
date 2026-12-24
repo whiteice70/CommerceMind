@@ -17,7 +17,7 @@ import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 from uuid import UUID
 
 from sqlalchemy import text
@@ -31,6 +31,14 @@ from app.knowledge.chunking import (
     extract_text,
     normalize_content_type,
     slice_document,
+)
+from app.knowledge.faq_rules import (
+    FAQ_ID_PATTERN,
+    FAQValidationError,
+    FAQInput,
+    normalize_faq_language,
+    normalize_faq_question,
+    parse_publish_faqs,
 )
 from app.knowledge.storage import S3DocumentStore
 
@@ -106,6 +114,15 @@ class PublishResult:
     job_ids: tuple[int, ...]
     object_key: str
     sha256: str
+    faq_count: int = 0
+
+
+@dataclass(frozen=True)
+class PublicFAQMatch:
+    faq_id: str
+    question: str
+    language: str
+    citation: "KnowledgeCitation"
 
 
 @dataclass(frozen=True)
@@ -398,6 +415,7 @@ class KnowledgeService:
         effective_from: datetime | None = None,
         effective_until: datetime | None = None,
         now: datetime | None = None,
+        faqs: Sequence[Mapping[str, Any]] | None = None,
     ) -> PublishResult:
         tenant_id, user_id = self._require_actor(context)
         doc_id = _normalize_document_id(document_id)
@@ -473,7 +491,12 @@ class KnowledgeService:
                     max_tokens=self._chunk_max_tokens,
                     overlap=self._chunk_overlap_tokens,
                 )
+                faq_inputs: tuple[FAQInput, ...] = parse_publish_faqs(
+                    faqs, chunk_count=len(drafts)
+                )
             except ChunkingError as exc:
+                raise KnowledgeInputError(str(exc)) from None
+            except FAQValidationError as exc:
                 raise KnowledgeInputError(str(exc)) from None
             extension = "md" if normalized_type == "text/markdown" else "txt"
             object_key = (
@@ -537,6 +560,30 @@ class KnowledgeService:
                         "content": draft.content,
                         "embed_text": draft.embed_text,
                         "token_count": draft.token_count,
+                    },
+                )
+            for index, faq in enumerate(faq_inputs):
+                faq_id = f"{doc_id}-v{next_version}-f{index:03d}"
+                if not FAQ_ID_PATTERN.fullmatch(faq_id):
+                    raise KnowledgeInputError("generated FAQ id is invalid")
+                chunk_id = f"{doc_id}-v{next_version}-c{faq.chunk_index:03d}"
+                await session.execute(
+                    text(
+                        "INSERT INTO knowledge.faq_entries "
+                        "(tenant_id, faq_id, document_id, version, chunk_id, question, "
+                        "normalized_question, language) "
+                        "VALUES (:tenant_id, :faq_id, :document_id, :version, :chunk_id, "
+                        ":question, :normalized_question, :language)"
+                    ),
+                    {
+                        "tenant_id": tenant_id,
+                        "faq_id": faq_id,
+                        "document_id": doc_id,
+                        "version": next_version,
+                        "chunk_id": chunk_id,
+                        "question": faq.question,
+                        "normalized_question": faq.normalized_question,
+                        "language": faq.language,
                     },
                 )
             await session.execute(
@@ -604,6 +651,7 @@ class KnowledgeService:
             job_ids=tuple(job_ids),
             object_key=stored.object_key,
             sha256=raw_sha,
+            faq_count=len(faq_inputs),
         )
 
     async def withdraw_document(
@@ -899,6 +947,81 @@ class KnowledgeService:
             await session.execute(text("SET LOCAL statement_timeout = '1000ms'"))
             rows = (await session.execute(text(statement), params)).mappings().all()
         return [_row_to_citation(row) for row in rows]
+
+    async def lookup_public_faq(
+        self,
+        context: TenantContext,
+        question: str,
+        *,
+        language: str = "zh-cn",
+        category: str | None = None,
+        sku_id: str | None = None,
+        region: str | None = None,
+        channel: str | None = None,
+        now: datetime | None = None,
+    ) -> PublicFAQMatch | None:
+        """Exact-match one active public FAQ bound to the current version.
+
+        The lookup joins the authoritative document, version and chunk rows in
+        the caller's tenant transaction: draft/withdrawn documents, stale
+        versions, internal visibility, expired windows and mismatched scope
+        can never return an FAQ answer, even while stale cache entries exist.
+        """
+        tenant_id, _ = self._require_actor(context)
+        try:
+            normalized_question = normalize_faq_question(question)
+            normalized_language = normalize_faq_language(language)
+        except FAQValidationError as exc:
+            raise KnowledgeInputError(str(exc)) from None
+        filters = self._normalize_filters(
+            category=category, sku_id=sku_id, region=region, channel=channel
+        )
+        current = _require_aware(now if now is not None else self._clock(), "now")
+        params: dict[str, Any] = {
+            "tenant_id": tenant_id,
+            "normalized_question": normalized_question,
+            "language": normalized_language,
+            "now": current,
+        }
+        where = [
+            "f.tenant_id = :tenant_id",
+            "f.normalized_question = :normalized_question",
+            "f.language = :language",
+            "d.status = 'published'",
+            "d.current_version = f.version",
+            "v.visibility = 'public'",
+            "v.effective_from <= :now",
+            "(v.effective_until IS NULL OR v.effective_until > :now)",
+        ]
+        where.extend(self._scope_conditions(filters, params))
+        statement = (
+            "SELECT f.faq_id, f.question, f.language, "
+            "c.tenant_id, c.chunk_id, c.document_id, c.version, c.page, "
+            "c.heading, c.content, v.title, v.visibility, v.scope_categories, "
+            "v.scope_skus, v.scope_regions, v.scope_channels, "
+            "v.effective_from, v.effective_until "
+            "FROM knowledge.faq_entries f "
+            "JOIN knowledge.documents d ON d.tenant_id = f.tenant_id "
+            "AND d.document_id = f.document_id "
+            "JOIN knowledge.document_versions v ON v.tenant_id = f.tenant_id "
+            "AND v.document_id = f.document_id AND v.version = f.version "
+            "JOIN knowledge.chunks c ON c.tenant_id = f.tenant_id "
+            "AND c.chunk_id = f.chunk_id AND c.document_id = f.document_id "
+            "AND c.version = f.version "
+            "WHERE " + " AND ".join(where) + " "
+            "ORDER BY v.published_at DESC, f.faq_id ASC LIMIT 1"
+        )
+        async with self._tenant_tx(context) as session:
+            await session.execute(text("SET LOCAL statement_timeout = '1000ms'"))
+            row = (await session.execute(text(statement), params)).mappings().first()
+        if row is None:
+            return None
+        return PublicFAQMatch(
+            faq_id=row["faq_id"],
+            question=row["question"],
+            language=row["language"],
+            citation=_row_to_citation(row),
+        )
 
     @staticmethod
     def _normalize_allowed_visibilities(values: Sequence[str]) -> tuple[str, ...]:

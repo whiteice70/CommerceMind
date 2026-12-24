@@ -20,6 +20,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from app.agent.preferences import strip_long_term_preferences
 from app.agent.state import (
     PatchValidationError,
     ShoppingContext,
@@ -340,12 +341,16 @@ class ToolLoopController:
         model_client: Any,
         catalog: Any,
         limits: ToolLoopLimits | None = None,
+        faq_service: Any | None = None,
+        long_memory_enabled: bool = False,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._tools = tools
         self._model = model_client
         self._catalog = catalog
         self._limits = limits or ToolLoopLimits()
+        self._faq = faq_service
+        self._long_memory_enabled = bool(long_memory_enabled)
         self._clock = clock
 
     def _build_prompt(
@@ -666,6 +671,13 @@ class ToolLoopController:
         shopping_context: ShoppingContext | None,
         fallback: Callable[..., Awaitable[dict[str, Any]]],
     ) -> dict[str, Any]:
+        # Long-term preferences are disabled by default: drop any legacy or
+        # replayed payload before it can reach the prompt or tool inputs.
+        raw_state = dict(state) if isinstance(state, Mapping) else {}
+        dropped_preferences: tuple[str, ...] = ()
+        if not self._long_memory_enabled:
+            raw_state, dropped_preferences = strip_long_term_preferences(raw_state)
+        state = raw_state
         limits = self._limits
         started = self._clock()
         run_raw = state.get("run_id")
@@ -674,6 +686,13 @@ class ToolLoopController:
         except (ValueError, TypeError, AttributeError):
             run_id = uuid4()
         trace: list[dict[str, Any]] = []
+        if dropped_preferences:
+            trace.append({
+                "step": len(trace) + 1,
+                "action": "preference_guard",
+                "ok": True,
+                "dropped": len(dropped_preferences),
+            })
         observations: list[dict[str, Any]] = []
         seen_signatures: set[str] = set()
         observed_candidate_order: list[str] = []
@@ -689,6 +708,66 @@ class ToolLoopController:
         repair_notice: str | None = None
         stop_reason: str | None = None
         terminal: dict[str, Any] | None = None
+        faq_status: str | None = None
+        generation_skipped = False
+        policy_version: int | None = None
+
+        if str(state.get("intent") or "") == "policy" and self._faq is not None:
+            category = (
+                shopping_context.category if shopping_context is not None else None
+            )
+            raw_region = state.get("faq_region")
+            raw_channel = state.get("faq_channel")
+            raw_language = state.get("faq_language")
+            resolution = await self._faq.resolve(
+                context,
+                str(state.get("text") or ""),
+                category=category,
+                region=raw_region if isinstance(raw_region, str) else None,
+                channel=raw_channel if isinstance(raw_channel, str) else None,
+                language=(
+                    raw_language
+                    if isinstance(raw_language, str) and raw_language.strip()
+                    else "zh-cn"
+                ),
+            )
+            faq_status = resolution.status
+            if resolution.generation_skipped and resolution.reply_text:
+                trace.append({
+                    "step": len(trace) + 1,
+                    "action": "faq",
+                    "ok": True,
+                    "status": resolution.status,
+                    "policy_version": resolution.policy_version,
+                    "cache_status": resolution.cache_status,
+                })
+                goal_id = (
+                    str(shopping_context.goal_id)
+                    if shopping_context is not None
+                    else (str(state["goal_id"]) if state.get("goal_id") else None)
+                )
+                return {
+                    "reply_text": resolution.reply_text,
+                    "planned_batch_id": None,
+                    "batch_items": [],
+                    "goal_id": goal_id,
+                    "degraded": False,
+                    "handoff": False,
+                    "stop_reason": None,
+                    "shopping_context": serialize_context(shopping_context),
+                    "tool_trace": trace,
+                    "model_calls": 0,
+                    "tool_calls": 0,
+                    "faq_status": resolution.status,
+                    "generation_skipped": True,
+                    "policy_version": resolution.policy_version,
+                }
+            trace.append({
+                "step": len(trace) + 1,
+                "action": "faq",
+                "ok": False,
+                "error": resolution.status,
+            })
 
         def base_extra(
             *,
@@ -718,6 +797,9 @@ class ToolLoopController:
                 "tool_trace": trace,
                 "model_calls": model_calls,
                 "tool_calls": tool_calls,
+                "faq_status": faq_status,
+                "generation_skipped": generation_skipped,
+                "policy_version": policy_version,
             }
 
         while True:
@@ -1066,5 +1148,8 @@ class ToolLoopController:
             "tool_trace": trace,
             "model_calls": model_calls,
             "tool_calls": tool_calls,
+            "faq_status": faq_status,
+            "generation_skipped": generation_skipped,
+            "policy_version": policy_version,
         }
         return result

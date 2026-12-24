@@ -152,6 +152,12 @@ class Settings(BaseSettings):
     )
     knowledge_verify_limit: int = Field(default=30, ge=1, le=50)
     knowledge_target_limit: int = Field(default=5, ge=1, le=20)
+    # Public exact FAQ cache and feature switches. Semantic FAQ is explicitly
+    # unsupported in V2.6.1; long-term memory is disabled by default and its
+    # payloads are dropped from replayed contexts until M8-01 enables them.
+    enable_semantic_faq: bool = False
+    enable_long_memory: bool = False
+    faq_cache_ttl_sec: int = Field(default=600, ge=1, le=600)
 
     # On-demand Neo4j compatibility graph and hybrid retrieval budgets.
     neo4j_uri: str = "bolt://neo4j:7687"
@@ -309,6 +315,12 @@ class Settings(BaseSettings):
             raise ValueError("KNOWLEDGE_CHUNK_OVERLAP must be smaller than KNOWLEDGE_CHUNK_TOKENS")
         if self.knowledge_target_limit > self.knowledge_verify_limit:
             raise ValueError("KNOWLEDGE_TARGET_LIMIT must not exceed KNOWLEDGE_VERIFY_LIMIT")
+        if self.enable_semantic_faq:
+            raise ValueError(
+                "ENABLE_SEMANTIC_FAQ is not supported; only exact public FAQ is available"
+            )
+        if self.faq_cache_ttl_sec > 600:
+            raise ValueError("FAQ_CACHE_TTL_SEC must not exceed 600 seconds")
         if not self.docs_s3_bucket.startswith("cm-") or not self.docs_s3_bucket.replace("-", "").isalnum():
             raise ValueError("DOCS_S3_BUCKET must be a cm-* bucket name")
         if not (self.docs_s3_endpoint.startswith("http://") or self.docs_s3_endpoint.startswith("https://")):

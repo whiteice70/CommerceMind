@@ -776,3 +776,27 @@
   5. `verify.py --fault F17 --run-id 20261224-105500-f17` → exit 0；**4/4 通过**（约 56.4s）。
 - **边界与遗留**：真实付费模型供应商适配器未接入，`MODEL_MODE=fixture` 下模拟 provider 经真实账本扣费/结算；`MODEL_MODE=live` 未启用工具循环（无真实供应商可用）；未验证真实模型耗时/费用/质量与长对话压力；M4-05 公开精确 FAQ 缓存、撤回/私有问句隔离与 F23a 未实现；仅商品/兼容/知识三类只读工具，订单/售后/写工具留 M6；工具循环为同一主图节点内局部循环（无 Supervisor/外部调度器）；共享 `cm_dev` 未改动；隔离测试栈已停止、卷保留。
 - **下一步**：`M4-05`（公开精确 FAQ 与授权隔离；F20/F23a）或 `M3-05`（检索评估与 GPU 资源保护；F06a/F21/F22）前置均已满足。复验：`verify.py --task M4-02`、`--fault F02`、`--fault F03`、`--fault F17`。
+
+## 2026-12-24 20:50 (GMT+8) — M4-05 / 20261224-205000-m4-05
+
+- **任务与轮次**：`M4-05` 公开精确 FAQ 与授权隔离（验收：公开重复命中跳过生成，跨店、撤回与私有问句禁用；F20、F23a）/ `20261224-205000-m4-05` / 2026-12-24 20:50:00 +08:00
+- **前置复核**：`M3-06`、`M4-02` 均 passed；开工时 `main=origin/main=28e32c6`。Docker Desktop 由用户启动后恢复（Server 29.7.2）；未改共享 `cm_dev`、数据卷或 `cm_mvp`；隔离 `cmh_local` 验收后已停止、卷保留。
+- **状态**：`passed`
+- **实际修改**：
+  - `backend/migrations/versions/0012_public_faq.py`：新增 `knowledge.faq_entries`（每个 FAQ 绑定 `tenant_id + document_id + version + chunk_id`，含原问题、规范化问题、语言；唯一问题约束、强制 RLS、`cm_app` 仅 SELECT/INSERT、`cm_job_runner` 只读；`0011_retrieval_cache` → `0012_public_faq`）。
+  - `backend/app/knowledge/faq_rules.py`：FAQ 问题规范化（NFKC/大小写/空白/首尾标点）、语言校验、私有问句识别（密码/验证码/手机号/身份证/银行卡/私聊/私信/我的订单/账号余额/订单号+标识等），发布 FAQ 校验（最多 20 条、禁止私有问题、禁止额外字段/重复问题、chunk_index 有界）。
+  - `backend/app/knowledge/service.py`：`publish_document(..., faqs=...)` 在同事务写入不可变版本/切片/FAQ（`faq_id=<doc>-v<version>-f<idx>`），`PublishResult.faq_count`；新增 `lookup_public_faq` 在租户事务内关联 documents/current_version/document_versions/chunks，只匹配 `published` 当前版本、`visibility='public'`、生效窗口内且范围匹配（类目/SKU/地区/渠道）的精确规范化问题，1000ms 语句超时。
+  - `backend/app/knowledge/faq.py`：`PublicFAQService` 先主库核成员（撤权即拒），私有问句直接 `private_bypass` 不查不写缓存；主库精确查活动公开 FAQ；缓存键含环境/租户/规范化问题/语言/类目/地区/渠道/SKU/文档/政策版本，值仅为不可变引用摘要（不含原文/答案）；复用 `AsyncRedisCache` SingleFlight/熔断/限量回源，TTL=min(配置≤600s, 政策剩余有效期)，缓存命中后仍回表 `fetch_valid_chunks` 重验 chunk；无命中不写负缓存，过期/撤回/新版本绝不复用旧答案；模板仅渲染回表审核原文。
+  - `backend/app/knowledge/__init__.py` 导出 FAQ 组件；`backend/app/core/config.py` 新增 `ENABLE_SEMANTIC_FAQ`（默认 0，置 1 拒绝启动）、`ENABLE_LONG_MEMORY`（默认 0）、`FAQ_CACHE_TTL_SEC <=600`。
+  - `backend/app/agent/preferences.py` + `state.py`：长期偏好守卫 `strip_long_term_preferences` 递归剥离状态及 legacy `shopping_context` 中的长期偏好/用户画像字段（含已撤销偏好），只记录丢弃数量不记录值；`context_from_state` 先剥离再做严格模型校验，保留显式品类/预算等字段。
+  - `backend/app/agent/tool_loop.py`：`ToolLoopController` 接入可选 `faq_service` 与 `long_memory_enabled`；`intent=policy` 先查公开 FAQ，命中直接返回审核模板（`faq_status`、`generation_skipped=True`、`policy_version`，model_calls/tool_calls 均为 0，不调用模型/检索），miss/private 记录轨迹后继续既有工具循环；状态长期偏好关闭时剥离并在轨迹记录 `preference_guard.dropped`；提示词、工具输入与结果不含偏好值。
+  - `backend/app/agent/graph.py`：`build_guide_graph` 支持 `faq_service` / `long_memory_enabled`；同一主图政策路由接入 FAQ；无模型客户端的 live 接线也可用审核 FAQ 返回政策（miss 显式转人工），M4-04/M4-07 旧路径无回归；`GuideState`/`finalize` 透传 `faq_status`、`generation_skipped`、`policy_version`；`main.py` 装配 `PublicFAQService`（共享 cache、env、TTL）并注入主图。
+  - 测试：`tests/unit/test_public_faq.py`（6 项：规范化/私有问句/发布校验；缓存命中与 TTL 上限/作用域分键/跨店/私有旁路/键值无原文；F20 缓存竞态/撤回/新版本不复用旧答案；payload/键校验；F23a 关闭长期偏好剥离旧上下文且显式输入保留、提示词无偏好；工具循环 FAQ 命中零模型调用与私有旁路继续）。`tests/integration/test_m4_05_public_faq_real.py`（3 项，真实隔离 PostgreSQL+MinIO+Redis+真实主图+真实账本：发布 FAQ 跨店隔离/命中跳过生成与账本 0 记录/重复 Redis 命中/仅 FAQ 主图路径/私有问句不建键；F20 FAQ 过期/撤回/新版本 v1→v3 与作用域不匹配；F23a 真实旧上下文重放、显式内存与预算生效仅显示真实 SKU、策略 FAQ 无偏好泄露且共享答案）。
+  - `scripts/verify.py`：新增 M4-05 任务映射（min_tests 468，timeout 1600s，含全量既有回归）；扩展 F20（4 项，含 FAQ 缓存/新版本）；新增 F23a 故障映射（2 项，F23b 不适用不计通过）。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0，4/4 PASS（`.harness/runs/20261224-205000-m4-05/doctor.json`）。
+  2. `verify.py --task M4-05 --run-id 20261224-205000-m4-05` → exit 0；**471/471 通过**（0 失败/0 跳过，耗时约 1029.1s，含既有真实检索/缓存/Worker/模型/主图回归）。
+  3. `verify.py --fault F20 --run-id 20261224-204500-f20` → exit 0；**4/4 通过**（约 100.1s）。
+  4. `verify.py --fault F23a --run-id 20261224-210000-f23a` → exit 0；**2/2 通过**（约 26.5s）。
+- **边界与遗留**：FAQ 仅支持与知识文档版本绑定的精确问题，不支持语义相似 FAQ（`ENABLE_SEMANTIC_FAQ=0`，为 1 拒绝启动）；答案模板仅引用单个关联 chunk 的审核原文；真实付费模型/供应商未接入；长期偏好真实存取/撤销清理/F23b 属 M8-01（未启用不计通过）；M3-05 检索质量评估/Reranker/GPU 保护未实现；未验证高并发 FAQ 缓存压测；共享 `cm_dev` 未应用 0012；隔离测试栈已停止、卷保留。
+- **下一步**：`M3-05`（检索评估与 GPU 资源保护；F06a/F21/F22）是 `M5-01` 的前置，前置 `M3-04`、`M3-06` 均已满足。复验：`verify.py --task M4-05`、`--fault F20`、`--fault F23a`。

@@ -9,6 +9,25 @@ from app.knowledge.chunking import (
     normalize_content_type,
     slice_document,
 )
+from app.knowledge.faq import (
+    FAQ_DEFAULT_LANGUAGE,
+    FAQ_DEFAULT_TTL_SECONDS,
+    FAQ_MAX_TTL_SECONDS,
+    FAQResolution,
+    PublicFAQService,
+    build_public_faq_cache_key,
+    render_public_faq_reply,
+)
+from app.knowledge.faq_rules import (
+    FAQ_MAX_ENTRIES,
+    FAQ_QUESTION_MAX_CHARS,
+    FAQValidationError,
+    FAQInput,
+    is_private_faq_query,
+    normalize_faq_language,
+    normalize_faq_question,
+    parse_publish_faqs,
+)
 from app.knowledge.index import KnowledgeIndexError, KnowledgeIndexOutcome, KnowledgeIndexer
 from app.knowledge.retrieval import (
     KnowledgeRetrievalService,
@@ -27,6 +46,7 @@ from app.knowledge.service import (
     KnowledgeNotFoundError,
     KnowledgePublishForbiddenError,
     KnowledgeService,
+    PublicFAQMatch,
     PublishResult,
     WithdrawResult,
 )
@@ -43,6 +63,22 @@ __all__ = [
     "CHUNK_OVERLAP_TOKENS",
     "ChunkDraft",
     "ChunkingError",
+    "FAQ_DEFAULT_LANGUAGE",
+    "FAQ_DEFAULT_TTL_SECONDS",
+    "FAQ_MAX_ENTRIES",
+    "FAQ_MAX_TTL_SECONDS",
+    "FAQ_QUESTION_MAX_CHARS",
+    "FAQResolution",
+    "FAQValidationError",
+    "FAQInput",
+    "is_private_faq_query",
+    "normalize_faq_language",
+    "normalize_faq_question",
+    "parse_publish_faqs",
+    "PublicFAQMatch",
+    "PublicFAQService",
+    "build_public_faq_cache_key",
+    "render_public_faq_reply",
     "DocumentNotFoundError",
     "DocumentRecord",
     "DocumentStorageError",

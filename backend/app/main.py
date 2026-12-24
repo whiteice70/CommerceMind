@@ -27,6 +27,7 @@ from app.knowledge import (
     KnowledgeIndexer,
     KnowledgeRetrievalService,
     KnowledgeService,
+    PublicFAQService,
     S3DocumentStore,
 )
 from app.observability import ApiTelemetry
@@ -148,6 +149,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             verify_limit=active_settings.knowledge_verify_limit,
             target_limit=active_settings.knowledge_target_limit,
         )
+        app.state.public_faq = PublicFAQService(
+            knowledge=app.state.knowledge_service,
+            cache=app.state.cache,
+            env=active_settings.app_env,
+            ttl_seconds=active_settings.faq_cache_ttl_sec,
+        )
         app.state.query_vector_cache = QueryVectorCache(
             max_sessions=active_settings.search_vector_cache_max_sessions,
             ttl_seconds=active_settings.search_vector_cache_ttl_sec,
@@ -219,6 +226,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 hybrid_search=app.state.hybrid_search,
                 knowledge_retrieval=app.state.knowledge_retrieval,
                 knowledge_service=app.state.knowledge_service,
+                faq_service=app.state.public_faq,
+                long_memory_enabled=active_settings.enable_long_memory,
             )
             turn_service = TurnService(
                 session_factory=session_factory,

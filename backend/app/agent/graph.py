@@ -19,6 +19,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agent.preferences import strip_long_term_preferences
 from app.agent.rules import interpret_message
 from app.agent.state import (
     PatchConflictError,
@@ -71,6 +72,12 @@ class GuideState(TypedDict, total=False):
     model_calls: int
     tool_calls: int
     handoff: bool
+    faq_status: str | None
+    generation_skipped: bool
+    policy_version: int | None
+    faq_region: str | None
+    faq_channel: str | None
+    faq_language: str | None
 
 
 def _runtime_context(config: Any) -> tuple[TenantContext, UUID]:
@@ -143,6 +150,8 @@ def build_guide_graph(
     hybrid_search: Any | None = None,
     knowledge_retrieval: Any | None = None,
     knowledge_service: Any | None = None,
+    faq_service: Any | None = None,
+    long_memory_enabled: bool = False,
     security_sink: Any | None = None,
 ):
     """Build and compile the single guide graph with optional bounded tool loop."""
@@ -194,6 +203,8 @@ def build_guide_graph(
             model_client=model_client,
             catalog=catalog,
             limits=tool_limits or ToolLoopLimits(),
+            faq_service=faq_service,
+            long_memory_enabled=long_memory_enabled,
         )
 
     async def interpret_node(state: GuideState, config: RunnableConfig) -> dict[str, Any]:
@@ -229,7 +240,7 @@ def build_guide_graph(
             }
 
         if interpretation.intent == "policy":
-            if tool_loop is not None:
+            if tool_loop is not None or faq_service is not None:
                 return {
                     **base,
                     "route": "tools",
@@ -595,7 +606,7 @@ def build_guide_graph(
     async def model_tools_node(
         state: GuideState, config: RunnableConfig
     ) -> dict[str, Any]:
-        if tool_loop is None:
+        if tool_loop is None and faq_service is None:
             return {
                 "reply_text": "导购工具节点暂未配置，请稍后重试。",
                 "planned_batch_id": None,
@@ -627,6 +638,84 @@ def build_guide_graph(
             current = context_from_state(state.get("shopping_context"))
         except PatchValidationError:
             current = None
+        if tool_loop is None:
+            # FAQ-only policy path when no model client is configured.
+            safe_state, dropped = (
+                strip_long_term_preferences(dict(state))
+                if not long_memory_enabled
+                else (dict(state), ())
+            )
+            trace: list[dict[str, Any]] = []
+            if dropped:
+                trace.append({
+                    "step": len(trace) + 1,
+                    "action": "preference_guard",
+                    "ok": True,
+                    "dropped": len(dropped),
+                })
+            raw_region = safe_state.get("faq_region")
+            raw_channel = safe_state.get("faq_channel")
+            raw_language = safe_state.get("faq_language")
+            resolution = await faq_service.resolve(
+                context,
+                str(safe_state.get("text") or ""),
+                category=current.category if current is not None else None,
+                region=raw_region if isinstance(raw_region, str) else None,
+                channel=raw_channel if isinstance(raw_channel, str) else None,
+                language=(
+                    raw_language
+                    if isinstance(raw_language, str) and raw_language.strip()
+                    else "zh-cn"
+                ),
+            )
+            goal_id = str(current.goal_id) if current is not None else None
+            if resolution.generation_skipped and resolution.reply_text:
+                trace.append({
+                    "step": len(trace) + 1,
+                    "action": "faq",
+                    "ok": True,
+                    "status": resolution.status,
+                    "policy_version": resolution.policy_version,
+                    "cache_status": resolution.cache_status,
+                })
+                return {
+                    "reply_text": resolution.reply_text,
+                    "planned_batch_id": None,
+                    "batch_items": [],
+                    "goal_id": goal_id,
+                    "degraded": False,
+                    "handoff": False,
+                    "stop_reason": None,
+                    "shopping_context": serialize_context(current),
+                    "tool_trace": trace,
+                    "model_calls": 0,
+                    "tool_calls": 0,
+                    "faq_status": resolution.status,
+                    "generation_skipped": True,
+                    "policy_version": resolution.policy_version,
+                }
+            trace.append({
+                "step": len(trace) + 1,
+                "action": "faq",
+                "ok": False,
+                "error": resolution.status,
+            })
+            return {
+                "reply_text": "暂未检索到可核验的现行政策，已为你转接人工客服，请稍候。",
+                "planned_batch_id": None,
+                "batch_items": [],
+                "goal_id": goal_id,
+                "degraded": True,
+                "handoff": True,
+                "stop_reason": resolution.status,
+                "shopping_context": serialize_context(current),
+                "tool_trace": trace,
+                "model_calls": 0,
+                "tool_calls": 0,
+                "faq_status": resolution.status,
+                "generation_skipped": False,
+                "policy_version": None,
+            }
         return await tool_loop.run(
             state=state,
             context=context,
@@ -648,6 +737,9 @@ def build_guide_graph(
             "model_calls": int(state.get("model_calls") or 0),
             "tool_calls": int(state.get("tool_calls") or 0),
             "handoff": bool(state.get("handoff", False)),
+            "faq_status": state.get("faq_status"),
+            "generation_skipped": bool(state.get("generation_skipped", False)),
+            "policy_version": state.get("policy_version"),
         }
 
     def route_after_interpret(state: GuideState) -> str:

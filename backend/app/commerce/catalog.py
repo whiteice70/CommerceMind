@@ -87,6 +87,11 @@ class InsufficientStockError(CatalogError):
     http_status = 409
 
 
+class ImportLimitedError(CatalogError):
+    code = "IMPORT_LIMITED"
+    http_status = 429
+
+
 @dataclass(frozen=True)
 class ProductInput:
     sku_id: str
@@ -288,8 +293,14 @@ def _inventory_event_payload(
 class CatalogService:
     """Product/inventory import and tenant-scoped bounded reads."""
 
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        resource_guard: Any | None = None,
+    ) -> None:
         self._session_factory = session_factory
+        self._resource_guard = resource_guard
 
     @staticmethod
     def _require_actor(context: TenantContext) -> tuple[UUID, UUID]:
@@ -442,6 +453,15 @@ class CatalogService:
             raise ProductInputError(
                 f"import batch exceeds the maximum of {MAX_IMPORT_ROWS} rows"
             )
+        if self._resource_guard is not None:
+            limit = self._resource_guard.import_limit(len(rows))
+            if len(rows) > limit:
+                note = getattr(self._resource_guard, "note_import_limited", None)
+                if callable(note):
+                    note()
+                raise ImportLimitedError(
+                    f"import batch exceeds current resource limit of {limit} rows"
+                )
         normalized = [coerce_product_input(row) for row in rows]
         seen: set[str] = set()
         for row in normalized:

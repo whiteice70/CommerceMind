@@ -33,11 +33,14 @@ from app.knowledge import (
 from app.observability import ApiTelemetry
 from app.rag import (
     EmbeddingGuard,
+    HttpReranker,
     HybridSearchService,
     MilvusVectorStore,
     Neo4jGraphStore,
     QueryVectorCache,
     RemoteEmbeddingClient,
+    RerankGuard,
+    ResourceGuard,
 )
 from app.search import (
     ElasticKnowledgeSearch,
@@ -165,8 +168,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             env=active_settings.app_env,
             ttl_seconds=active_settings.search_candidate_cache_ttl_sec,
         )
+        resource_guard = (
+            ResourceGuard(
+                available_floor_mb=active_settings.resource_available_floor_mb,
+                sustained_samples=active_settings.resource_sustained_samples,
+                recovery_samples=active_settings.resource_recovery_samples,
+                swap_growth_mb=active_settings.resource_swap_growth_mb,
+                max_import_rows=active_settings.resource_import_max_rows,
+                pressure_import_rows=active_settings.resource_import_pressure_rows,
+            )
+            if active_settings.resource_guard_enabled
+            else None
+        )
+        app.state.resource_guard = resource_guard
+        guide_reranker = None
+        if active_settings.enable_rerank:
+            rerank_adapter = HttpReranker.from_settings(active_settings)
+            guide_reranker = RerankGuard(
+                rerank_adapter,
+                timeout_sec=active_settings.rerank_timeout_sec,
+                probe_timeout_sec=active_settings.rerank_probe_timeout_sec,
+                top_n=active_settings.rerank_top_n,
+                enabled=True,
+                resource_guard=resource_guard,
+                on_oom=app.state.embedding_guard.note_failure,
+            )
+        app.state.reranker = guide_reranker
         app.state.hybrid_search = HybridSearchService(
-            catalog=CatalogService(session_factory),
+            catalog=CatalogService(session_factory, resource_guard=resource_guard),
             es_search=app.state.product_search,
             embedding_guard=app.state.embedding_guard,
             vector_store=app.state.vector_store,
@@ -178,6 +207,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             vector_cache=app.state.query_vector_cache,
             candidate_cache=app.state.candidate_cache,
             readiness=app.state.scope_readiness,
+            reranker=guide_reranker,
             embedding_model=active_settings.embed_model,
             index_name=active_settings.search_index,
             vector_collection=active_settings.milvus_collection,
@@ -274,6 +304,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             document_store = getattr(app.state, "document_store", None)
             if document_store is not None:
                 await document_store.aclose()
+            reranker = getattr(app.state, "reranker", None)
+            if reranker is not None:
+                await reranker.aclose()
             graph_store = getattr(app.state, "graph_store", None)
             if graph_store is not None:
                 await graph_store.close()

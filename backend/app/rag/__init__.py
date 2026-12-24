@@ -41,6 +41,23 @@ from .milvus import (
     VectorSearchResult,
     VectorSearchService,
 )
+from .rerank import (
+    MAX_RERANK_DOCUMENTS,
+    HttpReranker,
+    RerankError,
+    RerankGuard,
+    RerankOOMError,
+    RerankOutcome,
+    RerankResult,
+    RerankTimeoutError,
+    RerankUnavailableError,
+)
+from .resources import (
+    MemorySample,
+    ResourceGuard,
+    ResourcePressureError,
+    default_memory_probe,
+)
 from .vector_cache import (
     MAX_SESSIONS_DEFAULT,
     QUERY_PREPROCESS_VERSION,
@@ -62,6 +79,10 @@ __all__ = [
     "CompatibilityOutcome", "GraphError", "GraphTimeoutError", "GraphUnavailableError",
     "Neo4jGraphStore", "HybridSearchRequest", "HybridSearchResult", "HybridSearchService",
     "RouteStatus", "reciprocal_rank_fusion",
+    "MAX_RERANK_DOCUMENTS", "HttpReranker", "RerankError", "RerankGuard",
+    "RerankOOMError", "RerankOutcome", "RerankResult", "RerankTimeoutError",
+    "RerankUnavailableError", "MemorySample", "ResourceGuard",
+    "ResourcePressureError", "default_memory_probe",
     "MAX_SESSIONS_DEFAULT", "QUERY_PREPROCESS_VERSION", "TTL_SECONDS_DEFAULT",
     "QueryVectorCache", "is_sensitive_query", "normalize_query_text",
     "query_fingerprint", "validate_session_id",

@@ -800,3 +800,27 @@
   4. `verify.py --fault F23a --run-id 20261224-210000-f23a` → exit 0；**2/2 通过**（约 26.5s）。
 - **边界与遗留**：FAQ 仅支持与知识文档版本绑定的精确问题，不支持语义相似 FAQ（`ENABLE_SEMANTIC_FAQ=0`，为 1 拒绝启动）；答案模板仅引用单个关联 chunk 的审核原文；真实付费模型/供应商未接入；长期偏好真实存取/撤销清理/F23b 属 M8-01（未启用不计通过）；M3-05 检索质量评估/Reranker/GPU 保护未实现；未验证高并发 FAQ 缓存压测；共享 `cm_dev` 未应用 0012；隔离测试栈已停止、卷保留。
 - **下一步**：`M3-05`（检索评估与 GPU 资源保护；F06a/F21/F22）是 `M5-01` 的前置，前置 `M3-04`、`M3-06` 均已满足。复验：`verify.py --task M4-05`、`--fault F20`、`--fault F23a`。
+
+## 2026-12-24 22:00 (GMT+8) — M3-05 / 20261224-220000-m3-05
+
+- **任务与轮次**：`M3-05` 检索评估与 GPU 资源保护（验收：单路、双路与按需图谱对照；精排关闭仅验证回退，启用后加真实测试；F06a、F21、F22，F06b 条件适用）/ `20261224-220000-m3-05` / 2026-12-24 22:00:00 +08:00
+- **前置复核**：`M3-04`、`M3-06` 均 passed；开工时 `main=origin/main=c59e554`（上一轮 M4-05 提交已重试推送成功）。Docker Desktop 运行正常；未改共享 `cm_dev`、数据卷或 `cm_mvp`；隔离 `cmh_local` 验收后已停止、卷保留。
+- **状态**：`passed`
+- **实际修改**：
+  - `backend/app/rag/rerank.py`：可选精排适配器 `HttpReranker`（stdlib 模型服务 `/rerank`、`/health`、`/rerank/unload`，严格 1..10 文档/长度/分数校验、超时/不可用/OOM 类型化错误）与 `RerankGuard`（默认关闭；启用后仅重排已核验前 10 候选；超时/错误/OOM 回退 RRF 原顺序且 `applied=False/degraded=True` 记录 `rerank_status`；OOM 触发卸载、资源守卫计数与可选回调暂停离线；小请求探测成功后才恢复，失败保持卸载；统计 attempts/applied/timeout/error/oom/unloaded/probes）。
+  - `backend/app/rag/bge_reranker.py` + `model-service/rerank_server.py`：独立可选 BGE-Reranker GPU 推理后端/服务（CUDA FP16、逐文档打分限制激活内存、OOM 类型化并卸载释放缓存、懒加载与 `/rerank/unload`），与 BGE-M3 进程分离；仅供 `ENABLE_RERANK=1` 时部署，默认不启动。
+  - `backend/app/rag/retrieval.py`：`HybridSearchService` 支持 `reranker`：启用时收集至多 10 个已核验候选（含必要 SQL 补查）、只重排这些候选后截取 `limit`，超时/错误保持 RRF 顺序并标记降级；精排启用时旁路候选缓存；`HybridSearchResult` 增加 `rerank_status`/`rerank_applied`（默认 disabled）。
+  - `backend/app/rag/resources.py`：`ResourceGuard` 内存压力保护（可注入采样探针，Windows/Linux 默认采样）：可用内存低于门限或交换持续增长达到连续采样阈值进入保护态，停止后台评估、限制导入、缩小评估模式组合；记录交换峰值、最低可用内存、OOM 计数与动作计数；恢复样本达到阈值退出保护。`CatalogService(..., resource_guard=)` 超限导入抛 `ImportLimitedError`（429/IMPORT_LIMITED）。
+  - `backend/app/evaluation/{dataset,metrics,runner}.py`：固定 200 条评估集（model/fuzzy/compatibility/policy/multi_turn 各 40；F07–F12 留出族查询、F01–F06 与校准政策文档仅作干扰；36 商品/10 知识文档/72 图谱关系/稳定 SHA-256 摘要）；Recall@10、MRR@10、NDCG@10、P95 与聚合；`run_retrieval_evaluation` 按模式/类型运行并明确标记 `not_measured`/`not_applicable`（精排关闭、图谱仅兼容、政策无图），支持资源守卫在每次查询前检查压力并提前终止输出部分报告。
+  - `backend/app/core/config.py` + `main.py` + `rag/__init__.py`：新增 `ENABLE_RERANK`（默认 0）、`RERANK_*`、`RESOURCE_*` 校验；main 装配 ResourceGuard、可选 HttpReranker/RerankGuard（默认关闭）并注入混合检索（精排启用时旁路缓存），关闭时释放精排客户端；导出新组件。
+  - 测试：`tests/unit/test_rerank_resources.py`（F06a 精排超时/错误回退 RRF 顺序与未启用一致、成功仅重排已核验候选；F21 OOM 卸载/暂停离线/pending 保留/探测恢复/离线批次无重复；F22 持续压力停评估/限导入/缩小模式/记录交换与 OOM/恢复；HTTP 精排协议/超时/OOM/卸载/校验）；`tests/unit/test_evaluation.py`（固定数据集 200=40×5、留出族与摘要稳定、指标与聚合、四种模式结果矩阵与 rerank not_measured/F06b not_applicable、rerank 回调启用路径）；`tests/integration/test_m3_05_eval_real.py`（真实隔离 PostgreSQL+ES+Milvus+Neo4j+MinIO+BGE-M3 GPU：写入 36 商品/10 政策文档/72 图谱关系后执行固定 200 问句全量对照，640 次查询，报告写入 `retrieval-eval.json`）。
+  - `scripts/verify.py`：新增 M3-05 任务映射（min_tests 478，timeout 2400s，含 M4-05 全量回归）；新增 F06a/F21/F22 故障映射；F06b 因 `ENABLE_RERANK=0` 不适用且未计通过。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0，4/4 PASS（`.harness/runs/20261224-220000-m3-05/doctor.json`）。
+  2. `verify.py --task M3-05 --run-id 20261224-220000-m3-05` → exit 0；**480/480 通过**（0 失败/0 跳过，耗时约 635.7s）。
+  3. `verify.py --fault F06a --run-id 20261224-215000-f06a` → exit 0；**1/1 通过**（约 3.4s，受控替身）。
+  4. `verify.py --fault F21 --run-id 20261224-215300-f21` → exit 0；**1/1 通过**（约 3.6s，受控替身）。
+  5. `verify.py --fault F22 --run-id 20261224-215600-f22` → exit 0；**1/1 通过**（约 3.2s，受控内存采样）。
+  6. 真实 200 问句评估报告（`.harness/runs/20261224-220000-m3-05/retrieval-eval.json`）：640 次查询全部执行；ES 单路 MRR/NDCG 0.7617/0.8330（P95 最高 54.7ms），向量单路 0.8758/0.9105（58.0ms），双路 0.8217/0.8748（51.8ms），按需图谱仅兼容 40 题 MRR/NDCG 1.0、图谱判定准确率 1.0、P95 115.6ms；各模式 Recall@10 均为 1.0（小留出语料）；精排 `not_measured`、F06b `not_applicable`。
+- **边界与遗留**：`ENABLE_RERANK=0` 默认关闭，真实 BGE-Reranker GPU 推理/延迟/真实超时 F06b 未启用亦未验收（禁止计为通过）；F06a/F21/F22 为替身/模拟采样，未实际耗尽 GPU 显存或推高 WSL 宿主内存；评估语料为固定 36 商品+10 政策文档的中等留出集，未做 1 万/10 万 SKU 容量或 5+10+30 分钟压测；精排启用时旁路候选缓存（默认关闭时缓存行为不变）；政策查询不启用精排；共享 `cm_dev` 未应用 0012；隔离测试栈已停止、卷保留。
+- **下一步**：`M5-01`（商家端、发布进度与管理接口；验收：商品版本冲突可见，发布失败保留旧版，运营看不到私聊）前置 M4-05、M3-05 均已满足。复验：`verify.py --task M3-05`、`--fault F06a`、`--fault F21`、`--fault F22`。

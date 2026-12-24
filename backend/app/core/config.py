@@ -169,6 +169,24 @@ class Settings(BaseSettings):
     retrieval_verify_limit: int = Field(default=30, ge=1, le=30)
     retrieval_target_limit: int = Field(default=5, ge=1, le=50)
 
+    # Optional reranker: disabled by default; when enabled, top verified
+    # candidates are reranked with timeout/OOM fallback to the RRF order.
+    enable_rerank: bool = False
+    rerank_service_url: str = "http://127.0.0.1:8092"
+    rerank_model: str = "BAAI/bge-reranker-large"
+    rerank_timeout_sec: float = Field(default=1.0, gt=0, le=10)
+    rerank_probe_timeout_sec: float = Field(default=1.0, gt=0, le=10)
+    rerank_top_n: int = Field(default=10, ge=1, le=10)
+
+    # Host memory-pressure protection for background evaluation and imports.
+    resource_guard_enabled: bool = True
+    resource_available_floor_mb: int = Field(default=2048, ge=64, le=1_000_000)
+    resource_sustained_samples: int = Field(default=3, ge=1, le=100)
+    resource_recovery_samples: int = Field(default=2, ge=1, le=100)
+    resource_swap_growth_mb: int = Field(default=512, ge=1, le=10_000_000)
+    resource_import_max_rows: int = Field(default=500, ge=1, le=100_000)
+    resource_import_pressure_rows: int = Field(default=50, ge=1, le=100_000)
+
     # Model gateway concurrency/paid-call switches. Defaults stay fixture and
     # paid calls disabled; API keys are optional and never logged.
     llm_global_limit: int = Field(default=4, ge=1, le=64)
@@ -283,6 +301,10 @@ class Settings(BaseSettings):
             raise ValueError("NEO4J_URI must use bolt/neo4j scheme")
         if self.retrieval_target_limit > self.retrieval_verify_limit or self.retrieval_verify_limit > self.retrieval_candidate_limit:
             raise ValueError("retrieval limits must satisfy candidate >= verify >= target")
+        if not (self.rerank_service_url.startswith("http://") or self.rerank_service_url.startswith("https://")):
+            raise ValueError("RERANK_SERVICE_URL must be http(s)")
+        if self.resource_import_pressure_rows > self.resource_import_max_rows:
+            raise ValueError("RESOURCE_IMPORT_PRESSURE_ROWS must not exceed RESOURCE_IMPORT_MAX_ROWS")
         if self.embed_dim != 1024:
             raise ValueError("EMBED_DIM must be 1024 for BGE-M3 dense vectors")
         if not self.milvus_collection.replace("_", "").isalnum() or self.milvus_collection[0].isdigit():

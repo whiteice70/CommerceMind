@@ -1914,14 +1914,115 @@
       "next": "M3-05（检索评估与 GPU 资源保护，F06a/F21/F22）前置 M3-04+M3-06 已满足；M5-01 需 M4-05+M3-05，尚缺 M3-05；复验：scripts/verify.py --task M4-05、--fault F20、--fault F23a。"
     },
     "M3-05": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261224-220000-m3-05",
+      "base_revision": "c59e554",
+      "changed_paths": [
+        "backend/app/rag/rerank.py",
+        "backend/app/rag/resources.py",
+        "backend/app/rag/bge_reranker.py",
+        "backend/app/rag/retrieval.py",
+        "backend/app/rag/__init__.py",
+        "backend/app/evaluation/__init__.py",
+        "backend/app/evaluation/dataset.py",
+        "backend/app/evaluation/metrics.py",
+        "backend/app/evaluation/runner.py",
+        "backend/app/commerce/catalog.py",
+        "backend/app/core/config.py",
+        "backend/app/main.py",
+        "model-service/rerank_server.py",
+        "scripts/verify.py",
+        "tests/unit/test_rerank_resources.py",
+        "tests/unit/test_evaluation.py",
+        "tests/integration/test_m3_05_eval_real.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-220000-m3-05/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m3_05",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M3-05 --run-id 20261224-220000-m3-05",
+          "exit_code": 0,
+          "passed": 480,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-220000-m3-05/report.md",
+          "mode": "unit+integration"
+        },
+        {
+          "name": "verify_f06a",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F06a --run-id 20261224-215000-f06a",
+          "exit_code": 0,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-215000-f06a/report.md",
+          "mode": "unit+simulated"
+        },
+        {
+          "name": "verify_f21",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F21 --run-id 20261224-215300-f21",
+          "exit_code": 0,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-215300-f21/report.md",
+          "mode": "unit+simulated"
+        },
+        {
+          "name": "verify_f22",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F22 --run-id 20261224-215600-f22",
+          "exit_code": 0,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-215600-f22/report.md",
+          "mode": "unit+simulated"
+        },
+        {
+          "name": "retrieval_eval_artifact",
+          "command": "CMH_RETRIEVAL_EVAL_REPORT=.harness/runs/20261224-220000-m3-05/retrieval-eval.json pytest tests/integration/test_m3_05_eval_real.py",
+          "exit_code": 0,
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-220000-m3-05/retrieval-eval.json",
+          "mode": "real-200-query-eval"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261224-220000-m3-05/report.md",
+        ".harness/runs/20261224-220000-m3-05/report.json",
+        ".harness/runs/20261224-220000-m3-05/junit.xml",
+        ".harness/runs/20261224-220000-m3-05/pytest-output.txt",
+        ".harness/runs/20261224-220000-m3-05/doctor.json",
+        ".harness/runs/20261224-220000-m3-05/retrieval-eval.json",
+        ".harness/runs/20261224-215000-f06a/report.md",
+        ".harness/runs/20261224-215000-f06a/report.json",
+        ".harness/runs/20261224-215300-f21/report.md",
+        ".harness/runs/20261224-215300-f21/report.json",
+        ".harness/runs/20261224-215600-f22/report.md",
+        ".harness/runs/20261224-215600-f22/report.json",
+        "backend/app/rag/rerank.py",
+        "backend/app/rag/resources.py",
+        "backend/app/evaluation/runner.py",
+        "model-service/rerank_server.py",
+        "tests/unit/test_rerank_resources.py",
+        "tests/unit/test_evaluation.py",
+        "tests/integration/test_m3_05_eval_real.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M3-04, M3-06"
+      "next": "M5-01（商家端、发布进度与管理接口；A11? 验收：商品版本冲突可见，发布失败保留旧版，运营看不到私聊）前置 M4-05+M3-05 均已满足；复验：scripts/verify.py --task M3-05、--fault F06a、--fault F21、--fault F22。"
     },
     "M5-01": {
       "status": "pending",

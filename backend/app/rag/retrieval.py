@@ -13,6 +13,7 @@ always re-verify membership and re-read live price/stock from PostgreSQL.
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
@@ -77,6 +78,8 @@ class HybridSearchResult:
     vector_cache_status: str = "BYPASS"
     coverage_complete: bool = True
     catalog_version: int = 0
+    rerank_status: str = "disabled"
+    rerank_applied: bool = False
 
     @property
     def empty(self) -> bool:
@@ -140,6 +143,7 @@ class HybridSearchService:
         vector_cache: Any | None = None,
         candidate_cache: Any | None = None,
         readiness: Any | None = None,
+        reranker: Any | None = None,
         embedding_model: str = _DEFAULT_EMBEDDING_MODEL,
         preprocess_version: str = QUERY_PREPROCESS_VERSION,
         index_name: str = _DEFAULT_INDEX,
@@ -161,6 +165,10 @@ class HybridSearchService:
         self._vector_cache = vector_cache
         self._candidate_cache = candidate_cache
         self._readiness = readiness
+        self._reranker = reranker
+        self._rerank_top_n = (
+            min(10, int(getattr(reranker, "top_n", 10))) if reranker is not None else 0
+        )
         self._embedding_model = embedding_model
         self._preprocess_version = preprocess_version
         self._index_name = index_name
@@ -370,6 +378,10 @@ class HybridSearchService:
                 vector_cache_status=vec_cache_status,
                 coverage_complete=coverage_complete,
                 catalog_version=catalog_version,
+                rerank_status=(
+                    "disabled" if self._reranker is None else "skipped_no_candidates"
+                ),
+                rerank_applied=False,
             )
 
         fused: dict[str, float] = {}
@@ -401,6 +413,11 @@ class HybridSearchService:
         else:
             ordered = [sku for sku in candidate_skus if sku in authoritative]
 
+        collect_limit = (
+            max(limit, min(self._rerank_top_n, self._verify_limit))
+            if self._reranker is not None
+            else limit
+        )
         validated: list[ProductRecord] = []
         rejected = 0
         for sku in ordered:
@@ -409,13 +426,13 @@ class HybridSearchService:
                 rejected += 1
                 continue
             validated.append(record)
-            if len(validated) >= limit:
+            if len(validated) >= collect_limit:
                 break
 
         supplemented = 0
         if len(validated) < limit or force_supplement:
             seen = {item.sku_id for item in validated}
-            for row in await self._sql_search(context, request, model_hint, limit):
+            for row in await self._sql_search(context, request, model_hint, collect_limit):
                 if row.sku_id in seen:
                     continue
                 if not _matches_hard_filters(row, request):
@@ -423,14 +440,58 @@ class HybridSearchService:
                 validated.append(row)
                 seen.add(row.sku_id)
                 supplemented += 1
-                if len(validated) >= limit:
+                if len(validated) >= collect_limit:
                     break
+
+        rerank_status = "disabled" if self._reranker is None else "skipped_no_candidates"
+        rerank_applied = False
+        rerank_degraded = False
+        if self._reranker is not None and validated:
+            head = validated[: self._rerank_top_n]
+            documents = [self._rerank_text(record) for record in head]
+            try:
+                outcome = await self._reranker.rerank(query, documents)
+            except Exception:  # noqa: BLE001 - rerank failure falls back to RRF
+                outcome = None
+            if outcome is None:
+                rerank_status = "error_fallback"
+                rerank_degraded = True
+            else:
+                rerank_status = str(getattr(outcome, "status", "error_fallback"))
+                rerank_applied = bool(getattr(outcome, "applied", False))
+                rerank_degraded = bool(getattr(outcome, "degraded", False))
+                if rerank_applied:
+                    order = [
+                        int(index)
+                        for index in getattr(outcome, "order", ())
+                        if isinstance(index, int) and 0 <= index < len(head)
+                    ]
+                    seen_ids: set[str] = set()
+                    reordered: list[ProductRecord] = []
+                    for index in order:
+                        record = head[index]
+                        if record.sku_id not in seen_ids:
+                            seen_ids.add(record.sku_id)
+                            reordered.append(record)
+                    for record in head:
+                        if record.sku_id not in seen_ids:
+                            seen_ids.add(record.sku_id)
+                            reordered.append(record)
+                    for record in validated[self._rerank_top_n:]:
+                        if record.sku_id not in seen_ids:
+                            seen_ids.add(record.sku_id)
+                            reordered.append(record)
+                    validated = reordered
 
         base_source = "hybrid" if es_ok and vec_ok else ("es_only" if es_ok else "vector_only")
         source = f"{base_source}+sql_supplement" if supplemented else base_source
         compat, graph_used = await self._compatibility(context, request, model_hint)
         route_degraded = not (es_ok and vec_ok)
-        degraded = route_degraded or bool(compat is not None and compat.degraded)
+        degraded = (
+            route_degraded
+            or bool(compat is not None and compat.degraded)
+            or rerank_degraded
+        )
         return HybridSearchResult(
             items=tuple(validated[:limit]),
             source=source,
@@ -448,7 +509,17 @@ class HybridSearchService:
             vector_cache_status=vec_cache_status,
             coverage_complete=coverage_complete,
             catalog_version=catalog_version,
+            rerank_status=rerank_status,
+            rerank_applied=rerank_applied,
         )
+
+    @staticmethod
+    def _rerank_text(record: ProductRecord) -> str:
+        attributes = json.dumps(
+            record.attributes, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        memory = f"{record.memory_gb}GB" if record.memory_gb is not None else ""
+        return f"{record.title} {record.category} {memory} {attributes}"[:2000]
 
     @staticmethod
     def _result_to_payload(result: HybridSearchResult, snapshot: Any) -> dict[str, Any]:
@@ -572,6 +643,7 @@ class HybridSearchService:
         cache_enabled = self._candidate_cache is not None and self._readiness is not None
         cache_eligible = (
             cache_enabled
+            and self._reranker is None
             and request.compatibility_pair is None
             and not sensitive
         )

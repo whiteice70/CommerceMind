@@ -1566,14 +1566,95 @@
       "next": "M3-06（向量复用/候选缓存/真实双目标 Worker 恢复，A08/A19/A23，F04/F07）或 M4-02（主图接入工具循环与校验，A10，F02/F03/F17）前置均已满足；复验：scripts/verify.py --task M3-04；--fault F20。"
     },
     "M3-06": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261224-093800-m3-06",
+      "base_revision": "ade5a82",
+      "changed_paths": [
+        "backend/migrations/versions/0011_retrieval_cache.py",
+        "backend/app/commerce/catalog.py",
+        "backend/app/core/config.py",
+        "backend/app/infrastructure/cache.py",
+        "backend/app/main.py",
+        "backend/app/rag/__init__.py",
+        "backend/app/rag/retrieval.py",
+        "backend/app/rag/vector_cache.py",
+        "backend/app/rag/milvus.py",
+        "backend/app/search/__init__.py",
+        "backend/app/search/candidate_cache.py",
+        "backend/app/search/readiness.py",
+        "backend/app/search/elastic.py",
+        "backend/app/workers/jobs.py",
+        "backend/app/workers/real_targets.py",
+        "scripts/verify.py",
+        "tests/unit/test_retrieval_cache.py",
+        "tests/integration/test_m3_06_cache_vector_real.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-093800-m3-06/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m3_06",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M3-06 --run-id 20261224-093800-m3-06",
+          "exit_code": 0,
+          "passed": 439,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-093800-m3-06/report.md",
+          "mode": "unit+integration"
+        },
+        {
+          "name": "verify_f04",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F04 --run-id 20261224-094500-f04",
+          "exit_code": 0,
+          "passed": 5,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-094500-f04/report.md",
+          "mode": "unit+integration+fault"
+        },
+        {
+          "name": "verify_f07",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F07 --run-id 20261224-094800-f07",
+          "exit_code": 0,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-094800-f07/report.md",
+          "mode": "integration+fault"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261224-093800-m3-06/report.md",
+        ".harness/runs/20261224-093800-m3-06/report.json",
+        ".harness/runs/20261224-093800-m3-06/junit.xml",
+        ".harness/runs/20261224-093800-m3-06/pytest-output.txt",
+        ".harness/runs/20261224-093800-m3-06/doctor.json",
+        ".harness/runs/20261224-094500-f04/report.md",
+        ".harness/runs/20261224-094500-f04/report.json",
+        ".harness/runs/20261224-094500-f04/junit.xml",
+        ".harness/runs/20261224-094800-f07/report.md",
+        ".harness/runs/20261224-094800-f07/report.json",
+        ".harness/runs/20261224-094800-f07/junit.xml",
+        "backend/migrations/versions/0011_retrieval_cache.py",
+        "backend/app/search/readiness.py",
+        "backend/app/search/candidate_cache.py",
+        "backend/app/rag/vector_cache.py",
+        "backend/app/workers/real_targets.py",
+        "tests/unit/test_retrieval_cache.py",
+        "tests/integration/test_m3_06_cache_vector_real.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M2-04, M3-03"
+      "next": "M3-05（检索评估与 GPU 资源保护，F06a/F21/F22）或 M4-02（同一主图接入有限工具循环、模板和校验，A10，F02/F03/F17）前置均已满足；M4-05 前置 M3-06+M4-02 尚缺 M4-02；复验：scripts/verify.py --task M3-06、--fault F04、--fault F07。"
     },
     "M4-01": {
       "status": "passed",

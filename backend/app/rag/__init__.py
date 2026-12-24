@@ -41,6 +41,16 @@ from .milvus import (
     VectorSearchResult,
     VectorSearchService,
 )
+from .vector_cache import (
+    MAX_SESSIONS_DEFAULT,
+    QUERY_PREPROCESS_VERSION,
+    TTL_SECONDS_DEFAULT,
+    QueryVectorCache,
+    is_sensitive_query,
+    normalize_query_text,
+    query_fingerprint,
+    validate_session_id,
+)
 
 __all__ = [
     "BatchEmbeddingOutcome", "BgeM3Embedder", "EMBED_DIM", "EmbeddingBackendError",
@@ -52,4 +62,7 @@ __all__ = [
     "CompatibilityOutcome", "GraphError", "GraphTimeoutError", "GraphUnavailableError",
     "Neo4jGraphStore", "HybridSearchRequest", "HybridSearchResult", "HybridSearchService",
     "RouteStatus", "reciprocal_rank_fusion",
+    "MAX_SESSIONS_DEFAULT", "QUERY_PREPROCESS_VERSION", "TTL_SECONDS_DEFAULT",
+    "QueryVectorCache", "is_sensitive_query", "normalize_query_text",
+    "query_fingerprint", "validate_session_id",
 ]

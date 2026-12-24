@@ -180,6 +180,10 @@ class Settings(BaseSettings):
     search_max_candidates: int = Field(default=30, ge=1, le=50)
     search_max_results: int = Field(default=5, ge=1, le=50)
     search_enabled: bool = True
+    search_candidate_cache_ttl_sec: int = Field(default=180, ge=1, le=180)
+    search_vector_cache_max_sessions: int = Field(default=256, ge=1, le=256)
+    search_vector_cache_ttl_sec: int = Field(default=600, ge=1, le=600)
+    index_real_targets: bool = False
 
     # Kafka event bus (business topics are bootstrapped by infra kafka-init).
     kafka_bootstrap_servers: str = "kafka:9092"

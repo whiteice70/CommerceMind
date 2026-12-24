@@ -22,6 +22,7 @@ from app.core.config import Settings
 from app.iam.tenant import TenantContext, apply_tenant_context
 
 TARGETS = ("search_docs", "milvus_vectors")
+_VECTOR_RELEVANT_FIELDS = frozenset({"created", "title", "category", "attributes"})
 TARGET_TABLES = {
     "search_docs": "workers.target_search_docs",
     "milvus_vectors": "workers.target_milvus_vectors",
@@ -60,7 +61,19 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def target_for_event(event_type: str) -> tuple[str, ...]:
+def target_for_event(
+    event_type: str, payload: Mapping[str, Any] | None = None
+) -> tuple[str, ...]:
+    if event_type == "product.updated":
+        fields = payload.get("changed_fields") if isinstance(payload, Mapping) else None
+        if isinstance(fields, (list, tuple)) and fields:
+            if not (set(str(field) for field in fields) & _VECTOR_RELEVANT_FIELDS):
+                # Price/stock/memory/status changes still affect ES filters but
+                # do not change the vector content or its filter fields.
+                return ("search_docs",)
+        return TARGETS
+    if event_type == "inventory.changed":
+        return ("search_docs",)
     if event_type.startswith("product.") or event_type.startswith("knowledge."):
         return TARGETS
     return ()
@@ -115,7 +128,7 @@ async def accept_event_to_inbox_and_jobs(
         return {"duplicate": True, "jobs_created": 0, "job_ids": []}
     op = operation_for_event(event_type)
     job_ids: list[int] = []
-    for target in target_for_event(event_type):
+    for target in target_for_event(event_type, payload):
         row = await session.execute(
             text(
                 "INSERT INTO workers.jobs "
@@ -262,7 +275,9 @@ async def run_job_id(settings: Settings, job_id: int, *, worker_id: str | None =
         if crash:
             os.environ.pop("CMH_TEST_CRASH_AFTER_WRITE", None)
         try:
-            outcome = await execute_claim(factory, claim, crash_after_write=crash)
+            outcome = await execute_claim(
+                factory, claim, crash_after_write=crash, settings=settings
+            )
         except Exception as exc:  # noqa: BLE001 - bounded retry/dead-letter
             status = await mark_claim_failed(
                 factory, claim, type(exc).__name__,
@@ -390,6 +405,7 @@ async def execute_claim(
     claim: JobClaim,
     *,
     crash_after_write: bool = False,
+    settings: Settings | None = None,
 ) -> ExecutionOutcome:
     """Execute one claimed job using a system role and explicit tenant context."""
     context = TenantContext(tenant_id=claim.tenant_id, user_id=None, request_id="worker")
@@ -397,6 +413,12 @@ async def execute_claim(
     wrote = False
     already = False
     snapshot: dict[str, Any] = {}
+    real_mode = bool(
+        settings is not None
+        and getattr(settings, "index_real_targets", False)
+        and claim.entity_type == "product"
+    )
+    real_product: Any | None = None
     async with session_factory() as session:
         async with session.begin():
             await apply_tenant_context(session, context)
@@ -460,32 +482,87 @@ async def execute_claim(
             if rejection is None and claim.entity_type == "product":
                 product = (
                     await session.execute(
-                        text("SELECT title, price_minor, currency, category, memory_gb, status, version FROM catalog.products WHERE tenant_id = :t AND sku_id = :e"),
+                        text(
+                            "SELECT p.title, p.price_minor, p.currency, p.category, "
+                            "p.memory_gb, p.status, p.version, p.attributes, "
+                            "p.created_at, p.updated_at, COALESCE(i.stock_qty, 0) AS stock_qty "
+                            "FROM catalog.products p "
+                            "LEFT JOIN catalog.inventory i "
+                            "ON i.tenant_id = p.tenant_id AND i.sku_id = p.sku_id "
+                            "WHERE p.tenant_id = :t AND p.sku_id = :e"
+                        ),
                         {"t": claim.tenant_id, "e": claim.entity_id},
                     )
-                ).first()
+                ).mappings().first()
                 if claim.operation == "upsert":
                     if product is None:
                         rejection = "ProductMissing"
-                    elif int(product[6]) < claim.source_version:
+                    elif real_mode and int(product["version"]) != claim.source_version:
+                        rejection = "StaleVersion"
+                    elif int(product["version"]) < claim.source_version:
                         rejection = "StaleVersion"
                     else:
                         snapshot = {
                             "sku_id": claim.entity_id,
-                            "title": product[0],
-                            "price_minor": int(product[1]),
-                            "currency": product[2],
-                            "category": product[3],
-                            "memory_gb": int(product[4]),
-                            "status": product[5],
+                            "title": product["title"],
+                            "price_minor": int(product["price_minor"]),
+                            "currency": product["currency"],
+                            "category": product["category"],
+                            "memory_gb": int(product["memory_gb"]),
+                            "status": product["status"],
                             "version": claim.source_version,
                         }
-            if rejection is None:
+                        if real_mode:
+                            from app.commerce.catalog import ProductRecord
+
+                            attributes = product["attributes"]
+                            if isinstance(attributes, str):
+                                attributes = json.loads(attributes)
+                            real_product = ProductRecord(
+                                tenant_id=claim.tenant_id,
+                                sku_id=claim.entity_id,
+                                title=product["title"],
+                                category=product["category"],
+                                price_minor=int(product["price_minor"]),
+                                currency=product["currency"],
+                                memory_gb=product["memory_gb"],
+                                attributes=attributes if isinstance(attributes, dict) else {},
+                                status=product["status"],
+                                version=claim.source_version,
+                                stock_qty=int(product["stock_qty"]),
+                                in_stock=product["status"] == "active"
+                                and int(product["stock_qty"]) > 0,
+                                created_at=product["created_at"],
+                                updated_at=product["updated_at"],
+                            )
+                elif real_mode and claim.operation == "delete":
+                    if product is None:
+                        rejection = "ProductMissing"
+                    elif int(product["version"]) != claim.source_version:
+                        rejection = "StaleVersion"
+            if rejection is None and not real_mode:
                 wrote, already = await _apply_target(session, claim, snapshot)
                 if not wrote and not already:
                     rejection = "ConditionalWriteRejected"
-    if crash_after_write:
+    if crash_after_write and not real_mode:
         os._exit(91)
+    if rejection is None and real_mode and settings is not None:
+        from app.workers.real_targets import apply_real_product_target
+
+        result = await apply_real_product_target(
+            settings,
+            tenant_id=claim.tenant_id,
+            sku_id=claim.entity_id,
+            source_version=claim.source_version,
+            target=claim.target,
+            operation=claim.operation,
+            product=real_product,
+        )
+        wrote = result.wrote
+        already = result.already_verified
+        rejection = result.rejection
+        if crash_after_write:
+            os._exit(91)
     async with session_factory() as session:
         async with session.begin():
             await apply_tenant_context(session, context)

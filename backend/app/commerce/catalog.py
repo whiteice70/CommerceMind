@@ -31,6 +31,8 @@ MAX_MEMORY_GB = 1_000_000
 MAX_ATTRIBUTES_BYTES = 20_000
 MAX_QUANTITY = 1_000_000
 IMPORT_ROLES = frozenset({"operator", "tenant_admin"})
+JOB_TARGETS = ("search_docs", "milvus_vectors")
+VECTOR_RELEVANT_FIELDS = frozenset({"created", "title", "category", "attributes"})
 
 _SKU_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _CATEGORY_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
@@ -380,6 +382,53 @@ class CatalogService:
                 ),
             )
 
+    @staticmethod
+    async def _record_scope_change(
+        session: AsyncSession,
+        tenant_id: UUID,
+        scopes: Sequence[str],
+        *,
+        entity_id: str,
+        source_version: int,
+        event_type: str,
+        required_targets: Sequence[str],
+    ) -> None:
+        """Advance each affected catalog scope version in this transaction."""
+        unique_scopes = sorted({scope for scope in scopes if scope})
+        targets = list(dict.fromkeys(required_targets))
+        for scope in unique_scopes:
+            version = (
+                await session.execute(
+                    text(
+                        "INSERT INTO catalog.scope_versions AS sv "
+                        "(tenant_id, scope, current_version, updated_at) "
+                        "VALUES (:tenant_id, :scope, 1, now()) "
+                        "ON CONFLICT (tenant_id, scope) DO UPDATE SET "
+                        "current_version = sv.current_version + 1, updated_at = now() "
+                        "RETURNING current_version"
+                    ),
+                    {"tenant_id": tenant_id, "scope": scope},
+                )
+            ).scalar_one()
+            await session.execute(
+                text(
+                    "INSERT INTO catalog.scope_changes "
+                    "(tenant_id, scope, scope_version, entity_type, entity_id, "
+                    "source_version, event_type, required_targets) "
+                    "VALUES (:tenant_id, :scope, :scope_version, 'product', "
+                    ":entity_id, :source_version, :event_type, :required_targets)"
+                ),
+                {
+                    "tenant_id": tenant_id,
+                    "scope": scope,
+                    "scope_version": int(version),
+                    "entity_id": entity_id,
+                    "source_version": int(source_version),
+                    "event_type": event_type,
+                    "required_targets": targets,
+                },
+            )
+
     async def import_products(
         self,
         context: TenantContext,
@@ -473,6 +522,15 @@ class CatalogService:
                             stock_changed=True,
                             stock_changed_fields=("created",),
                         )
+                        await self._record_scope_change(
+                            session,
+                            tenant_id,
+                            ("all", f"category:{row.category}"),
+                            entity_id=row.sku_id,
+                            source_version=1,
+                            event_type="product.updated",
+                            required_targets=JOB_TARGETS,
+                        )
                         inserted += 1
                         continue
                     existing = (
@@ -563,6 +621,25 @@ class CatalogService:
                     stock_changed=stock_changed,
                     stock_changed_fields=("stock_qty",),
                 )
+                vector_relevant = bool(
+                    set(product_changed_fields) & VECTOR_RELEVANT_FIELDS
+                )
+                targets = JOB_TARGETS if vector_relevant else ("search_docs",)
+                scopes = ["all", f"category:{row.category}"]
+                old_category = existing["category"]
+                if old_category != row.category:
+                    scopes.append(f"category:{old_category}")
+                await self._record_scope_change(
+                    session,
+                    tenant_id,
+                    scopes,
+                    entity_id=row.sku_id,
+                    source_version=new_version,
+                    event_type=(
+                        "product.updated" if product_changed_fields else "inventory.changed"
+                    ),
+                    required_targets=targets,
+                )
                 updated += 1
 
         return ImportResult(
@@ -601,7 +678,7 @@ class CatalogService:
             product = (
                 await session.execute(
                     text(
-                        "SELECT status, version FROM catalog.products "
+                        "SELECT status, version, category FROM catalog.products "
                         "WHERE tenant_id = :tenant_id AND sku_id = :sku_id FOR UPDATE"
                     ),
                     {"tenant_id": tenant_id, "sku_id": sku},
@@ -639,6 +716,15 @@ class CatalogService:
                         "changed_fields": ["deleted"],
                     },
                 ),
+            )
+            await self._record_scope_change(
+                session,
+                tenant_id,
+                ("all", f"category:{product['category']}"),
+                entity_id=sku,
+                source_version=deleted_version,
+                event_type="product.deleted",
+                required_targets=JOB_TARGETS,
             )
         return DeleteResult(
             sku_id=sku, deleted_version=deleted_version, already_deleted=False
@@ -689,11 +775,11 @@ class CatalogService:
             )
         return product
 
-    async def authorize_search(self, context: TenantContext) -> None:
+    async def authorize_search(self, context: TenantContext) -> str:
         """Verify active membership before querying any external search index."""
         tenant_id, user_id = self._require_actor(context)
         async with self._tenant_tx(context) as session:
-            await self._require_membership(session, tenant_id, user_id)
+            return await self._require_membership(session, tenant_id, user_id)
 
     async def fetch_search_candidates(
         self, context: TenantContext, sku_ids: Sequence[str]

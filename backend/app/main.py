@@ -14,7 +14,7 @@ from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.errors import install_error_handlers
 from app.agent import build_guide_graph, open_checkpoint_runtime
-from app.commerce import ProductBatchService, ProductDetailCache
+from app.commerce import CatalogService, ProductBatchService, ProductDetailCache
 from app.core.config import Settings, get_settings
 from app.knowledge import (
     KnowledgeIndexer,
@@ -23,8 +23,20 @@ from app.knowledge import (
     S3DocumentStore,
 )
 from app.observability import ApiTelemetry
-from app.rag import EmbeddingGuard, MilvusVectorStore, Neo4jGraphStore, RemoteEmbeddingClient
-from app.search import ElasticKnowledgeSearch, ElasticProductSearch
+from app.rag import (
+    EmbeddingGuard,
+    HybridSearchService,
+    MilvusVectorStore,
+    Neo4jGraphStore,
+    QueryVectorCache,
+    RemoteEmbeddingClient,
+)
+from app.search import (
+    ElasticKnowledgeSearch,
+    ElasticProductSearch,
+    ScopeVersionTracker,
+    SearchCandidateCache,
+)
 from app.iam import (
     AuthService,
     CsrfTokenService,
@@ -128,6 +140,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             candidate_limit=active_settings.retrieval_candidate_limit,
             verify_limit=active_settings.knowledge_verify_limit,
             target_limit=active_settings.knowledge_target_limit,
+        )
+        app.state.query_vector_cache = QueryVectorCache(
+            max_sessions=active_settings.search_vector_cache_max_sessions,
+            ttl_seconds=active_settings.search_vector_cache_ttl_sec,
+        )
+        app.state.scope_readiness = ScopeVersionTracker(session_factory)
+        app.state.candidate_cache = SearchCandidateCache(
+            app.state.cache,
+            env=active_settings.app_env,
+            ttl_seconds=active_settings.search_candidate_cache_ttl_sec,
+        )
+        app.state.hybrid_search = HybridSearchService(
+            catalog=CatalogService(session_factory),
+            es_search=app.state.product_search,
+            embedding_guard=app.state.embedding_guard,
+            vector_store=app.state.vector_store,
+            graph_store=app.state.graph_store,
+            route_timeout_sec=active_settings.retrieval_route_timeout_sec,
+            candidate_limit=active_settings.retrieval_candidate_limit,
+            verify_limit=active_settings.retrieval_verify_limit,
+            target_limit=active_settings.retrieval_target_limit,
+            vector_cache=app.state.query_vector_cache,
+            candidate_cache=app.state.candidate_cache,
+            readiness=app.state.scope_readiness,
+            embedding_model=active_settings.embed_model,
+            index_name=active_settings.search_index,
+            vector_collection=active_settings.milvus_collection,
         )
         try:
             checkpoint_runtime = await open_checkpoint_runtime(active_settings)

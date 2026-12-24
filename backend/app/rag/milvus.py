@@ -298,6 +298,75 @@ class MilvusVectorStore:
         await self._call(self._get_client().upsert, collection_name=self._collection, data=[row])
         return doc_id
 
+    async def fetch_vector(
+        self, *, tenant_id: str, sku_id: str, version: int
+    ) -> dict[str, Any] | None:
+        tenant = _tenant_text(tenant_id)
+        sku = _sku_text(sku_id)
+        if isinstance(version, bool) or not isinstance(version, int) or version <= 0:
+            raise MilvusUnavailableError("vector version must be positive")
+        await self.ensure_collection()
+        doc_id = f"{tenant}:{sku}:v{version}"
+        try:
+            raw = await self._call(
+                self._get_client().get,
+                collection_name=self._collection,
+                ids=[doc_id],
+                output_fields=["id", "entity_id", "version", "tenant_id", "deleted"],
+            )
+        except MilvusError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise MilvusUnavailableError(type(exc).__name__) from None
+        if not raw:
+            return None
+        item = raw[0]
+        if not isinstance(item, dict):
+            return None
+        return {
+            "id": item.get("id", doc_id),
+            "entity_id": item.get("entity_id", sku),
+            "version": int(item.get("version", 0)),
+            "tenant_id": item.get("tenant_id", tenant),
+            "deleted": bool(item.get("deleted", False)),
+        }
+
+    async def list_product_vectors(
+        self, *, tenant_id: str, sku_id: str
+    ) -> list[dict[str, Any]]:
+        tenant = _tenant_text(tenant_id)
+        sku = _sku_text(sku_id)
+        await self.ensure_collection()
+        filter_expr = (
+            f'tenant_id == "{tenant}" and entity_type == "product" '
+            f'and entity_id == "{sku}"'
+        )
+        try:
+            raw = await self._call(
+                self._get_client().query,
+                collection_name=self._collection,
+                filter=filter_expr,
+                output_fields=["id", "entity_id", "version", "tenant_id", "deleted"],
+            )
+        except MilvusError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise MilvusUnavailableError(type(exc).__name__) from None
+        rows: list[dict[str, Any]] = []
+        for item in raw or []:
+            if not isinstance(item, dict):
+                continue
+            rows.append(
+                {
+                    "id": item.get("id"),
+                    "entity_id": item.get("entity_id"),
+                    "version": int(item.get("version", 0)),
+                    "tenant_id": item.get("tenant_id"),
+                    "deleted": bool(item.get("deleted", False)),
+                }
+            )
+        return rows
+
     async def _search(
         self,
         *,

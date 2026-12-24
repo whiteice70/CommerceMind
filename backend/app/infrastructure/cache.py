@@ -427,6 +427,7 @@ class AsyncRedisCache:
         ttl_seconds: int,
         authorize: Callable[[], Awaitable[bool]] | None = None,
         validate: Callable[[Any], bool] | None = None,
+        allow_write: Callable[[], Awaitable[bool]] | None = None,
     ) -> T:
         """Return a cached value or a coalesced bounded origin load.
 
@@ -436,6 +437,10 @@ class AsyncRedisCache:
         lookup outcome per request (HIT/MISS/ERROR/BYPASS) and also count
         requests that joined an in-flight origin load (COALESCED). HIT ratio is
         HIT/(HIT+MISS), or N/A when that denominator is zero.
+
+        ``allow_write`` is awaited after the origin load and before any Redis
+        write; returning False skips the backfill (for example when the initial
+        version snapshot changed while loading).
         """
         if not isinstance(key, str) or not 1 <= len(key) <= _MAX_KEY_LENGTH:
             raise ValueError("cache key must be a non-empty string up to 512 chars")
@@ -475,7 +480,14 @@ class AsyncRedisCache:
             self._stats.loads += 1
             async with self._fallback_slot():
                 value = await loader()
-            await self._write(key, value, ttl_seconds)
+            allowed = True
+            if allow_write is not None:
+                try:
+                    allowed = bool(await allow_write())
+                except Exception:  # noqa: BLE001 - recheck failure skips backfill
+                    allowed = False
+            if allowed:
+                await self._write(key, value, ttl_seconds)
             return value
 
         value, _ = await self._singleflight.execute(

@@ -457,6 +457,34 @@ class ElasticProductSearch:
         if response.status_code not in (200, 201):
             raise SearchBackendError(f"index status {response.status_code}")
 
+    async def fetch_product_document(
+        self, *, tenant_id: str, sku_id: str
+    ) -> dict[str, Any] | None:
+        doc_id = quote(f"{tenant_id}:{sku_id}", safe="")
+        response = await self._request("GET", f"/{self._index}/_doc/{doc_id}")
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise SearchBackendError(f"get status {response.status_code}")
+        try:
+            payload = response.json()
+            source = payload.get("_source")
+            return source if isinstance(source, dict) else None
+        except (TypeError, ValueError) as exc:
+            raise SearchBackendError("malformed product document") from exc
+
+    async def delete_product_document(
+        self, *, tenant_id: str, sku_id: str
+    ) -> None:
+        doc_id = quote(f"{tenant_id}:{sku_id}", safe="")
+        response = await self._request(
+            "DELETE",
+            f"/{self._index}/_doc/{doc_id}",
+            params={"refresh": "wait_for"},
+        )
+        if response.status_code not in (200, 404):
+            raise SearchBackendError(f"delete status {response.status_code}")
+
     async def search_skus(
         self,
         *,

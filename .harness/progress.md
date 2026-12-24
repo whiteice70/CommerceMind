@@ -728,3 +728,28 @@
   3. `verify.py --fault F20 --run-id 20261223-120000-f20` → exit 0；**2/2 通过**（约 59.7s）。
 - **边界与遗留**：知识原件仅支持 UTF-8 文本/Markdown，未解析 PDF/Office；知识索引由显式索引器写入，未接入常驻 Kafka 消费者自动同步（真实双目标 Worker 恢复归 M3-06）；`workers.target_*` 对知识作业仅记录切片数量清单；未实现 M4-05 公开精确 FAQ 缓存/私有问句禁用、M4-02 聊天主图工具接入与引用校验、M3-05 质量评估/压测；共享 `cm_dev` 未应用 0010 迁移；F20 未验证真实网络分区；隔离测试栈已停止、卷保留。
 - **下一步**：`M3-06`（短时向量复用与候选缓存；A08/A19/A23，F04/F07）或 `M4-02`（主图接入工具循环、模板与校验；A10，F02/F03/F17）前置均已满足。复验：`verify.py --task M3-04`、`--fault F20`。
+
+## 2026-12-24 09:50 (GMT+8) — M3-06 / 20261224-093800-m3-06
+
+- **任务与轮次**：`M3-06` 短时向量复用与候选缓存（验收：索引缺口、真实双目标 Worker 恢复、向量复用与条件变化重检索；A08/A19/A23，F04/F07）/ `20261224-093800-m3-06` / 2026-12-24 09:38:00 +08:00
+- **前置复核**：`M3-03`、`M3-04` 已 passed；开工时 `main=origin/main=ade5a82`。Docker Desktop 由用户启动后恢复（Server 29.7.2）；未改共享 `cm_dev`、数据卷或 `cm_mvp`；隔离 `cmh_local` 验收后已停止、卷保留。
+- **状态**：`passed`
+- **实际修改**：
+  - 新增迁移 `0011_retrieval_cache.py`：`catalog.scope_versions`（租户 + `all`/`category:<cat>` 范围当前目录版本）与 `catalog.scope_changes`（范围版本 -> 实体/实体版本/事件/所需目标数组 search_docs/milvus_vectors），强制 RLS；cm_app 读写、cm_job_runner 只读并新增 `catalog.inventory` 最小只读授权与租户策略。
+  - `backend/app/commerce/catalog.py`：导入/更新/删除商品同事务推进受影响范围版本（`all`、新类目、跨类目旧类目）并写变更记录；价格/库存/内存/状态变更仅要求 `search_docs`，标题/类目/属性/创建/删除要求双目标；`authorize_search` 返回成员角色供授权范围入键。
+  - 新增 `backend/app/search/readiness.py`：`ScopeVersionTracker` 在 `REPEATABLE READ` 一致快照中读取范围当前版本，对每个目标逐范围版本检查 jobs 是否成功（未要求该目标或已有同实体更新版本成功即视为满足），计算连续可查询版本与 `ready`；失败抛 `ReadinessUnavailable` 供调用方旁路缓存。
+  - 新增 `backend/app/rag/vector_cache.py`：`QueryVectorCache` 同进程有界内存（≤256 会话、≤600s TTL、LRU 淘汰），键含租户/用户/会话，命中要求规范化语义文本指纹、嵌入模型与预处理版本一致；敏感查询正则与显式标记旁路；统计 hit/miss/store/evictions/bypass；支持清空。
+  - 新增 `backend/app/search/candidate_cache.py`：`SearchCandidateCache` 复用 `AsyncRedisCache` SingleFlight/熔断/受限回源；键含环境、租户、查询、硬条件、排序、地区、语言、授权角色、目录范围版本、两目标连续版本、ES 索引/向量集合/模型/预处理版本；载荷严格校验且不缓存空集/降级/兼容查询/敏感查询；TTL≤180s。
+  - `backend/app/infrastructure/cache.py`：`get_or_load` 新增 `allow_write` 回调，回填前重新核对初始版本快照与完整性，变化则放弃写入（旧请求只能写旧键）。
+  - `backend/app/rag/retrieval.py`：`HybridSearchRequest` 增加 region/language/session_id/sensitive，`HybridSearchResult` 增加 cache_status/vector_cache_status/coverage_complete/catalog_version；向量路由先查会话向量缓存（命中不调用嵌入），检索条件变化仍重新执行 ES/Milvus 召回与回表；候选缓存就绪时先查共享缓存、命中后重新核验成员并回表取实时价格/库存/硬条件，缺失即回退实时检索；未就绪或无法证明完整性时旁路缓存、强制有界 SQL 补查并标记 `coverage_complete=False`；敏感/兼容/降级/空结果不写缓存；授权始终先查主库。
+  - `backend/app/workers/real_targets.py` 与 `backend/app/workers/jobs.py`：新增 `INDEX_REAL_TARGETS=1` 真实 ES/Milvus 商品双目标执行（写前核对权威版本/墓碑，目标版本条件检查，写后验证可查询，崩溃重派核对已完成补记）；写入后用真实目标验证，旧版本作业与重试 `StaleVersion` 死信，不能覆盖新版本；`inventory.changed` 与仅价格/规格字段的 `product.updated` 只创建 `search_docs` 作业，旧事件缺 changed_fields 保持双目标兼容。
+  - `backend/app/search/elastic.py`、`backend/app/rag/milvus.py`：新增真实目标查询/删除/存在性核对方法（ES 文档 get/delete；Milvus 版本化 ID fetch/list，供写后验证与条件拒绝）。
+  - `backend/app/core/config.py`、`backend/app/main.py`、包导出：新增候选缓存 TTL、会话向量缓存上限/TTL、真实目标开关校验；生命周期挂载向量缓存/范围就绪/候选缓存与 `HybridSearchService`（共享缓存连接）。
+  - 测试：`tests/unit/test_retrieval_cache.py`（6 项：向量缓存指纹/模型/TTL/界限/敏感/清理；候选键版本敏感性与载荷校验/allow_write；A08 向量复用与改预算重召回/改语义重算/撤权拒绝；候选命中实时价/未就绪旁路/回填快照变化放弃写/损坏回源；A19 缺口旁路与补查；F04 检索层嵌入暂停与探测恢复）；`tests/integration/test_m3_06_cache_vector_real.py`（5 项，真实隔离 PostgreSQL+Redis+ES+Milvus+BGE GPU+Celery Worker：A08 真实向量复用/候选缓存/敏感旁路/撤权；F07 真实 Redis 代理断开 8 并发合并回源/逐请求主库鉴权/恢复预热；A19 范围版本 13 缺口（search_docs 连续 12、vector 推进 14）期间旁路+SQL 补查不回填，补齐后 MISS→HIT 与 TTL；F04 真实检索路由嵌入中断暂停/探测恢复/向量复用；A23 真实双目标 Worker 写后崩溃重启、旧版本 StaleVersion、v2 双目标一致与旧重试不覆盖）；`scripts/verify.py` 新增 M3-06 映射并更新 F04/F07。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0，4/4 PASS（`.harness/runs/20261224-093800-m3-06/doctor.json`）。
+  2. `verify.py --task M3-06 --run-id 20261224-093800-m3-06` → exit 0；**439/439 通过**（0 失败/0 跳过，耗时约 493.6s）。
+  3. `verify.py --fault F04 --run-id 20261224-094500-f04` → exit 0；**5/5 通过**（约 53.7s）。
+  4. `verify.py --fault F07 --run-id 20261224-094800-f07` → exit 0；**2/2 通过**（约 59.3s）。
+- **边界与遗留**：真实 Worker 目标仅覆盖商品 upsert/版本冲突路径，商品删除真实目标与知识双目标真实 Worker 未单独实测；A23 未验证真实网络分区/跨节点恢复；F04 故障注入位于嵌入客户端边界，未实际耗尽显存；候选缓存跨进程共享 Redis 但范围快照/版本判断按单 API 进程请求执行；未实现 M3-05 质量评估/Reranker/GPU 资源保护、M4-02 主图工具循环、M4-05 公开精确 FAQ 与私有问句禁用；共享 `cm_dev` 未应用 0011 迁移；隔离测试栈已停止、卷保留。
+- **下一步**：`M3-05`（检索评估与 GPU 资源保护；F06a/F21/F22）或 `M4-02`（同一主图接入有限工具循环、模板和校验；A10，F02/F03/F17）前置均已满足；`M4-05` 需先完成 `M4-02`。复验：`verify.py --task M3-06`、`--fault F04`、`--fault F07`。

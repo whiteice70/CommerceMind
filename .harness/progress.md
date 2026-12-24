@@ -753,3 +753,26 @@
   4. `verify.py --fault F07 --run-id 20261224-094800-f07` → exit 0；**2/2 通过**（约 59.3s）。
 - **边界与遗留**：真实 Worker 目标仅覆盖商品 upsert/版本冲突路径，商品删除真实目标与知识双目标真实 Worker 未单独实测；A23 未验证真实网络分区/跨节点恢复；F04 故障注入位于嵌入客户端边界，未实际耗尽显存；候选缓存跨进程共享 Redis 但范围快照/版本判断按单 API 进程请求执行；未实现 M3-05 质量评估/Reranker/GPU 资源保护、M4-02 主图工具循环、M4-05 公开精确 FAQ 与私有问句禁用；共享 `cm_dev` 未应用 0011 迁移；隔离测试栈已停止、卷保留。
 - **下一步**：`M3-05`（检索评估与 GPU 资源保护；F06a/F21/F22）或 `M4-02`（同一主图接入有限工具循环、模板和校验；A10，F02/F03/F17）前置均已满足；`M4-05` 需先完成 `M4-02`。复验：`verify.py --task M3-06`、`--fault F04`、`--fault F07`。
+
+## 2026-12-24 11:05 (GMT+8) — M4-02 / 20261224-110500-m4-02
+
+- **任务与轮次**：`M4-02` 同一主图接入有限工具循环、模板和校验（验收：最小工具集、固定路径和局部循环，禁止错误 ID 与无依据政策；A10，F02/F03/F17）/ `20261224-110500-m4-02` / 2026-12-24 11:05:00 +08:00
+- **前置复核**：`M3-04`、`M3-06`、`M4-01`、`M4-04` 均 passed；开工时 `main=origin/main=b2975e9`。Docker Desktop 运行正常；未改共享 `cm_dev`、数据卷或 `cm_mvp`；隔离 `cmh_local` 验收后已停止、卷保留。
+- **状态**：`passed`
+- **实际修改**：
+  - 新增 `backend/app/agent/tools.py`：最小只读工具集 `search_products`、`check_compatibility`、`search_knowledge`；Pydantic `extra="forbid"` 参数模型与严格引用/SKU/类目校验；模型参数只能保持/收窄当前 `ShoppingContext` 硬条件（品类冲突/放宽库存/无法核实硬盘规格直接拒绝，预算与内存取更严值）；商品候选与知识引用逐条校验 `tenant_id`，异店记录触发脱敏安全事件并抛 `ToolSecurityError` 立即终止；兼容性核验前先做商品可见性检查，证据不足/服务不可用返回 `unknown` 且不承诺；知识工具透传权威检索结果与范围，提供 `verify_citation` 回表复核。
+  - 新增 `backend/app/agent/model_loop.py`：`GatewayGuideModelClient` 每次模型调用经 M4-01 `ModelGateway`/账本预留与结算（运行预算幂等开启、预算/并发/停止未确认/不可用错误类型化返回，不发起付费调用）；`FixtureGuideProvider` 为 `MODEL_MODE=fixture` 提供确定性模拟 provider（`fixture-primary/cm-primary-v1`，simulated=true），支持基础商品/政策工具调用，默认不启用付费。
+  - 新增 `backend/app/agent/tool_loop.py`：`ToolLoopController` 与严格输出协议（`call_tool` / `final` / `clarify`，单 JSON 对象、字段/长度/ID 格式校验）；每轮限制（ReAct≤4、模型调用≤6、工具≤8、检索≤3、输入 16000/输出 4096、单次模型 8192/1024、35s deadline、运行预算）；格式损坏最多一次有限修复，仍损坏记录 `malformed_output`；同工具同参重复调用不重复执行并记录 `duplicate_tool_call`；越权工具记录安全事件并终止；`final` 的候选 ID/引用只能来自本轮工具观测，虚构/重复 ID 与模型编造价格被剔除，价格/库存/标题/政策原文均由服务端回表渲染，政策引用逐条 `verify_citation` 后以审核原文模板引用，无有效证据显式转人工；停止/超预算/降级优先用已核验观测渲染商品模板，否则回退主图确定性规则抽取与商品模板；clarify 仅允许非事实型问题，否则模板化。
+  - `backend/app/agent/graph.py`：同一主图新增 `model_tools` 节点与 `interpret -> model_tools -> finalize` 条件路由；复杂推荐/兼容/对比、未识别与政策请求进入工具循环，确定性字段补丁/参考批次仍走原固定路径；`GuideState` 增加 `tool_trace/stop_reason/model_calls/tool_calls/handoff`；可选注入模型客户端/工具注册表/混合检索/知识检索，默认（测试旧路径）保持原行为；缺失租户/用户/会话上下文在模型调用前写 `tenant_context_rejected` 安全事件并终止；新增规则/模板回退（保留当前目标、待答字段、硬盘不可核实与真实商品模板）；`finalize` 透传轨迹与终止原因。
+  - `backend/app/model_gateway/gateway.py`：`ModelCallRequest` 增加可选 `prompt` 字段（兼容既有调用），供受限工具循环把系统提示/条件/工具观测传给 provider。
+  - `backend/app/core/config.py`：新增 `TURN_MAX_INPUT_TOKENS`、`TURN_MAX_OUTPUT_TOKENS`、`TURN_MAX_LLM_CALLS`、`TURN_MAX_TOOL_CALLS`、`TURN_MAX_RETRIEVAL_CALLS`、`TURN_MAX_REACT_STEPS`、`TURN_DEADLINE_SEC`、`MODEL_CALL_MAX_INPUT_TOKENS`、`MODEL_CALL_MAX_OUTPUT_TOKENS`、`TURN_MODEL_BUDGET_MINOR` 校验（单次模型 Token 不得超过整轮）。
+  - `backend/app/main.py`：fixture 模式下装配真实账本/模型网关/本地并发位/模拟 provider/`GatewayGuideModelClient` 与 `ToolLoopLimits`，把混合检索、知识检索/服务注入同一 `build_guide_graph`；live 模式下因无真实供应商适配器不启用模型工具循环（保持规则/模板路径）。`backend/app/agent/__init__.py` 导出新组件。
+  - 测试：`tests/unit/test_tool_loop.py`（8 项：严格工具参数/硬条件收窄/异店候选与引用安全事件；A10 虚构 SKU 与编造价格剔除用权威价格模板；A10 错误政策引用回表拒绝并转人工、有效引用只引审核原文；F03 一次有限修复、两次损坏停止、重复工具终止不重跑；A10 越权工具/扩大硬条件/额外字段/检索与 ReAct 上限；A10 预算超限停止额外模型调用并用已核验观测模板；F02 模型不可用回退、clarify 安全、兼容模板不承诺；协议严格解析）；`tests/integration/test_m4_02_tool_loop_real.py`（5 项，真实隔离 PostgreSQL+模型账本/预留结算+真实商品库+真实主图：A10 虚构 SKU 剔除与账本两笔结算；A10 真实预算 24 分阻止第三次模型请求、provider 仅调用 2 次并模板回退真实 SKU；F02 全部模型断开释放预留、规则抽取与真实测试 SKU 卡片；F03 真实主图一次修复+重复工具终止、三笔结算；F17 缺失租户上下文零模型调用写 `tenant_context_rejected`，异店候选立即终止写 `foreign_candidate_detected` 且不进入模型/响应/批次）；`scripts/verify.py` 新增 M4-02、F02、F03 映射并扩展 F17，同时把 M4-04/M4-07 既有集成回归纳入 M4-02 任务验证。
+- **验证**：
+  1. `doctor.py --target core --json` → exit 0，4/4 PASS（`.harness/runs/20261224-110500-m4-02/doctor.json`）。
+  2. `verify.py --task M4-02 --run-id 20261224-110500-m4-02` → exit 0；**462/462 通过**（0 失败/0 跳过，耗时约 925.7s，含既有真实检索/缓存/Worker/M4-04/M4-07 回归）。
+  3. `verify.py --fault F02 --run-id 20261224-104500-f02` → exit 0；**2/2 通过**（约 40.9s）。
+  4. `verify.py --fault F03 --run-id 20261224-105000-f03` → exit 0；**2/2 通过**（约 41.0s）。
+  5. `verify.py --fault F17 --run-id 20261224-105500-f17` → exit 0；**4/4 通过**（约 56.4s）。
+- **边界与遗留**：真实付费模型供应商适配器未接入，`MODEL_MODE=fixture` 下模拟 provider 经真实账本扣费/结算；`MODEL_MODE=live` 未启用工具循环（无真实供应商可用）；未验证真实模型耗时/费用/质量与长对话压力；M4-05 公开精确 FAQ 缓存、撤回/私有问句隔离与 F23a 未实现；仅商品/兼容/知识三类只读工具，订单/售后/写工具留 M6；工具循环为同一主图节点内局部循环（无 Supervisor/外部调度器）；共享 `cm_dev` 未改动；隔离测试栈已停止、卷保留。
+- **下一步**：`M4-05`（公开精确 FAQ 与授权隔离；F20/F23a）或 `M3-05`（检索评估与 GPU 资源保护；F06a/F21/F22）前置均已满足。复验：`verify.py --task M4-02`、`--fault F02`、`--fault F03`、`--fault F17`。

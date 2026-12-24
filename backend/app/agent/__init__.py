@@ -41,6 +41,31 @@ from .checkpoint_migration import (
     CheckpointMigrationResult,
     migrate_checkpoint,
 )
+from .model_loop import (
+    FixtureGuideProvider,
+    GatewayGuideModelClient,
+    GuideModelClient,
+    ModelTurnResponse,
+)
+from .tool_loop import (
+    ToolLoopController,
+    ToolLoopLimits,
+    ToolLoopSecurityError,
+    is_complex_request,
+    parse_model_action,
+)
+from .tools import (
+    ALLOWED_TOOLS,
+    GuideToolRegistry,
+    PreparedToolCall,
+    ToolContextError,
+    ToolError,
+    ToolExecutionResult,
+    ToolInputError,
+    ToolNotAllowedError,
+    ToolSecurityError,
+    ToolUnavailableError,
+)
 
 __all__ = [
     "AuthorizedGraph",
@@ -82,4 +107,23 @@ __all__ = [
     "migrate_checkpoint",
     "open_checkpoint_runtime",
     "verify_checkpoint_read_write",
+    "FixtureGuideProvider",
+    "GatewayGuideModelClient",
+    "GuideModelClient",
+    "ModelTurnResponse",
+    "ToolLoopController",
+    "ToolLoopLimits",
+    "ToolLoopSecurityError",
+    "is_complex_request",
+    "parse_model_action",
+    "ALLOWED_TOOLS",
+    "GuideToolRegistry",
+    "PreparedToolCall",
+    "ToolContextError",
+    "ToolError",
+    "ToolExecutionResult",
+    "ToolInputError",
+    "ToolNotAllowedError",
+    "ToolSecurityError",
+    "ToolUnavailableError",
 ]

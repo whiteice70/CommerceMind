@@ -171,6 +171,18 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr = SecretStr("")
     llm_fallback_api_key: SecretStr = SecretStr("")
 
+    # Bounded guide tool loop limits (per turn) and per-call token limits.
+    turn_max_input_tokens: int = Field(default=16000, ge=256, le=200000)
+    turn_max_output_tokens: int = Field(default=4096, ge=64, le=100000)
+    turn_max_llm_calls: int = Field(default=6, ge=1, le=20)
+    turn_max_tool_calls: int = Field(default=8, ge=1, le=50)
+    turn_max_retrieval_calls: int = Field(default=3, ge=1, le=20)
+    turn_max_react_steps: int = Field(default=4, ge=1, le=20)
+    turn_deadline_sec: float = Field(default=35.0, gt=0, le=300)
+    model_call_max_input_tokens: int = Field(default=8192, ge=128, le=200000)
+    model_call_max_output_tokens: int = Field(default=1024, ge=32, le=100000)
+    turn_model_budget_minor: int = Field(default=120, ge=0, le=100000)
+
     # Elasticsearch product search (restricted cm_search role, cm-* index).
     es_url: str = "http://elasticsearch:9200"
     es_app_user: str = "cm_search"
@@ -277,6 +289,10 @@ class Settings(BaseSettings):
             raise ValueError("MODEL_MODE must be fixture or live")
         if not (self.llm_global_limit >= self.llm_tenant_limit >= self.llm_user_limit):
             raise ValueError("LLM limits must satisfy global >= tenant >= user")
+        if self.model_call_max_input_tokens > self.turn_max_input_tokens:
+            raise ValueError("MODEL_CALL_MAX_INPUT_TOKENS must not exceed TURN_MAX_INPUT_TOKENS")
+        if self.model_call_max_output_tokens > self.turn_max_output_tokens:
+            raise ValueError("MODEL_CALL_MAX_OUTPUT_TOKENS must not exceed TURN_MAX_OUTPUT_TOKENS")
         if self.es_app_user == "elastic":
             raise ValueError("ES_APP_USER must be the restricted search role, not elastic")
         if not isinstance(self.search_index, str) or not self.search_index.startswith("cm-") or not all(c.islower() or c.isdigit() or c == "-" for c in self.search_index):

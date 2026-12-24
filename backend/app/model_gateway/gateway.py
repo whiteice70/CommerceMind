@@ -38,6 +38,7 @@ class ModelCallRequest:
     total_timeout_sec: float = 35.0
     primary_timeout_sec: float = 15.0
     backup_timeout_sec: float = 10.0
+    prompt: str | None = None
 
 
 @dataclass(frozen=True)

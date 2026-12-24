@@ -10,6 +10,7 @@ batch's original order rather than re-running a new ranking.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, TypedDict
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -28,6 +29,12 @@ from app.agent.state import (
     context_from_state,
     serialize_context,
 )
+from app.agent.tool_loop import (
+    ToolLoopController,
+    ToolLoopLimits,
+    is_complex_request,
+)
+from app.agent.tools import GuideToolRegistry, ToolContextError
 from app.commerce import (
     BatchReferenceNotFoundError,
     CatalogError,
@@ -37,7 +44,10 @@ from app.commerce import (
     ProductRecord,
     minor_to_yuan_text,
 )
+from app.iam.audit import record_security_event
 from app.iam.tenant import TenantContext, build_tenant_context
+
+logger = logging.getLogger(__name__)
 
 
 class GuideState(TypedDict, total=False):
@@ -56,6 +66,11 @@ class GuideState(TypedDict, total=False):
     route: str
     intent: str
     ordinal: int | None
+    tool_trace: list[dict[str, Any]]
+    stop_reason: str | None
+    model_calls: int
+    tool_calls: int
+    handoff: bool
 
 
 def _runtime_context(config: Any) -> tuple[TenantContext, UUID]:
@@ -119,12 +134,67 @@ def _serialize_product(product: ProductRecord, *, position: int, source: str) ->
 
 
 def build_guide_graph(
-    checkpointer: BaseCheckpointSaver,
+    checkpointer: BaseCheckpointSaver | None,
     session_factory: async_sessionmaker[AsyncSession],
+    *,
+    model_client: Any | None = None,
+    tool_registry: GuideToolRegistry | None = None,
+    tool_limits: ToolLoopLimits | None = None,
+    hybrid_search: Any | None = None,
+    knowledge_retrieval: Any | None = None,
+    knowledge_service: Any | None = None,
+    security_sink: Any | None = None,
 ):
-    """Build and compile the single rule guide graph with Saver checkpoints."""
+    """Build and compile the single guide graph with optional bounded tool loop."""
     catalog = CatalogService(session_factory)
     batch_service = ProductBatchService(session_factory)
+
+    async def _default_security_sink(
+        *,
+        event_type: str,
+        reason: str,
+        tenant_id: Any = None,
+        user_id: Any = None,
+        request_id: str | None = None,
+    ) -> None:
+        if security_sink is not None:
+            await security_sink(
+                event_type=event_type,
+                reason=reason,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                request_id=request_id,
+            )
+            return
+        try:
+            async with session_factory() as session:
+                async with session.begin():
+                    await record_security_event(
+                        session,
+                        event_type=event_type,
+                        reason=reason,
+                        request_id=request_id,
+                        tenant_id=tenant_id,
+                        actor_user_id=user_id,
+                    )
+        except Exception:  # noqa: BLE001 - logging failure never leaks payloads
+            logger.exception("failed to persist model security event")
+
+    tool_loop: ToolLoopController | None = None
+    if model_client is not None:
+        tools = tool_registry or GuideToolRegistry(
+            catalog=catalog,
+            hybrid_search=hybrid_search,
+            knowledge_retrieval=knowledge_retrieval,
+            knowledge_service=knowledge_service,
+            security_sink=_default_security_sink,
+        )
+        tool_loop = ToolLoopController(
+            tools=tools,
+            model_client=model_client,
+            catalog=catalog,
+            limits=tool_limits or ToolLoopLimits(),
+        )
 
     async def interpret_node(state: GuideState, config: RunnableConfig) -> dict[str, Any]:
         text = str(state.get("text") or "")
@@ -159,11 +229,27 @@ def build_guide_graph(
             }
 
         if interpretation.intent == "policy":
+            if tool_loop is not None:
+                return {
+                    **base,
+                    "route": "tools",
+                    "intent": "policy",
+                    "shopping_context": serialize_context(current),
+                    "goal_id": str(current.goal_id) if current is not None else None,
+                }
             return {
                 **base,
                 "reply_text": "订单与政策查询暂未接入规则导购演示；已保留当前导购条件。",
             }
         if interpretation.intent == "clarify":
+            if tool_loop is not None:
+                return {
+                    **base,
+                    "route": "tools",
+                    "intent": "clarify",
+                    "shopping_context": serialize_context(current),
+                    "goal_id": str(current.goal_id) if current is not None else None,
+                }
             return {
                 **base,
                 "reply_text": interpretation.clarification
@@ -202,6 +288,14 @@ def build_guide_graph(
             }
 
         serialized = serialize_context(updated)
+        if tool_loop is not None and is_complex_request(text):
+            return {
+                **base,
+                "route": "tools",
+                "intent": "shopping",
+                "shopping_context": serialized,
+                "goal_id": str(updated.goal_id),
+            }
         if updated.pending_fields:
             if updated.pending_fields[0] == "category":
                 reply = "请告诉我你想购买的商品品类，例如电脑或鼠标。"
@@ -386,6 +480,161 @@ def build_guide_graph(
             "shopping_context": serialize_context(current),
         }
 
+    async def rule_template_fallback(
+        context: TenantContext,
+        state: GuideState,
+        observations: list[dict[str, Any]],
+        stop_reason: str,
+    ) -> dict[str, Any]:
+        current = None
+        try:
+            current = context_from_state(state.get("shopping_context"))
+        except PatchValidationError:
+            current = None
+        goal_id = str(current.goal_id) if current is not None else None
+        intent = str(state.get("intent") or "")
+        if intent == "policy":
+            return {
+                "reply_text": "政策与订单查询暂时不可用，已保留当前导购条件；如需人工协助请转人工。",
+                "planned_batch_id": None,
+                "batch_items": [],
+                "goal_id": goal_id,
+                "degraded": True,
+                "handoff": True,
+                "shopping_context": serialize_context(current),
+            }
+        if current is None:
+            return {
+                "reply_text": "暂时无法识别你的需求，请补充商品品类、预算或用途。",
+                "planned_batch_id": None,
+                "batch_items": [],
+                "goal_id": None,
+                "degraded": True,
+                "handoff": False,
+                "shopping_context": None,
+            }
+        if current.pending_fields:
+            if current.pending_fields[0] == "category":
+                reply = "请告诉我你想购买的商品品类，例如电脑或鼠标。"
+            else:
+                reply = (
+                    "已记录当前条件。请告诉我预算范围"
+                    "（例如“预算 200”，或说“预算不限”）。"
+                )
+            return {
+                "reply_text": reply,
+                "planned_batch_id": None,
+                "batch_items": [],
+                "goal_id": goal_id,
+                "degraded": True,
+                "handoff": False,
+                "shopping_context": serialize_context(current),
+            }
+        if current.storage_min_gb is not None:
+            return {
+                "reply_text": (
+                    f"当前商品数据暂无可核实的硬盘规格，无法确认满足"
+                    f"“硬盘至少 {current.storage_min_gb}GB”的条件，"
+                    "本次不展示可能不符合的商品；其他条件已保留。"
+                ),
+                "planned_batch_id": None,
+                "batch_items": [],
+                "goal_id": goal_id,
+                "degraded": True,
+                "handoff": False,
+                "shopping_context": serialize_context(current),
+            }
+        try:
+            products = await catalog.search_products(
+                context,
+                category=current.category,
+                max_price_minor=current.budget_max_minor,
+                memory_min_gb=current.memory_min_gb,
+                in_stock_only=True,
+                limit=5,
+            )
+        except CatalogError:
+            return {
+                "reply_text": "商品查询暂时不可用，已保留你的条件，请稍后再试。",
+                "planned_batch_id": None,
+                "batch_items": [],
+                "goal_id": goal_id,
+                "degraded": True,
+                "handoff": False,
+                "shopping_context": serialize_context(current),
+            }
+        if not products:
+            return {
+                "reply_text": (
+                    f"当前条件（{_condition_text(current)}）下暂未找到匹配商品，"
+                    "可以调整预算或其他条件。"
+                ),
+                "planned_batch_id": None,
+                "batch_items": [],
+                "goal_id": goal_id,
+                "degraded": True,
+                "handoff": False,
+                "shopping_context": serialize_context(current),
+            }
+        run_id = str(state.get("run_id"))
+        batch_id = str(uuid5(NAMESPACE_URL, f"cm-batch:{run_id}"))
+        items = [
+            _serialize_product(product, position=position, source="catalog")
+            for position, product in enumerate(products, start=1)
+        ]
+        return {
+            "reply_text": _render_results(current, products),
+            "planned_batch_id": batch_id,
+            "batch_items": items,
+            "goal_id": goal_id,
+            "degraded": True,
+            "handoff": False,
+            "shopping_context": serialize_context(current),
+        }
+
+    async def model_tools_node(
+        state: GuideState, config: RunnableConfig
+    ) -> dict[str, Any]:
+        if tool_loop is None:
+            return {
+                "reply_text": "导购工具节点暂未配置，请稍后重试。",
+                "planned_batch_id": None,
+                "batch_items": [],
+                "goal_id": state.get("goal_id"),
+                "degraded": True,
+                "stop_reason": "tool_loop_unavailable",
+                "tool_trace": [],
+                "model_calls": 0,
+                "tool_calls": 0,
+                "handoff": False,
+            }
+        raw_config = config if isinstance(config, dict) else {}
+        configurable = raw_config.get("configurable")
+        if not isinstance(configurable, dict):
+            configurable = {}
+        try:
+            context, conversation_id = _runtime_context(config)
+        except Exception:  # noqa: BLE001 - F17: terminate before any model call
+            await _default_security_sink(
+                event_type="tenant_context_rejected",
+                reason="graph_tenant_context_missing",
+                tenant_id=configurable.get("cm_tenant_id"),
+                user_id=configurable.get("cm_user_id"),
+                request_id=configurable.get("cm_request_id") or None,
+            )
+            raise ToolContextError("graph runtime context is missing") from None
+        try:
+            current = context_from_state(state.get("shopping_context"))
+        except PatchValidationError:
+            current = None
+        return await tool_loop.run(
+            state=state,
+            context=context,
+            conversation_id=conversation_id,
+            shopping_context=current,
+            fallback=rule_template_fallback,
+        )
+
     async def finalize_node(state: GuideState) -> dict[str, Any]:
         return {
             "final_ready": True,
@@ -394,11 +643,16 @@ def build_guide_graph(
             "batch_items": list(state.get("batch_items") or []),
             "goal_id": state.get("goal_id"),
             "degraded": bool(state.get("degraded", False)),
+            "tool_trace": list(state.get("tool_trace") or []),
+            "stop_reason": state.get("stop_reason"),
+            "model_calls": int(state.get("model_calls") or 0),
+            "tool_calls": int(state.get("tool_calls") or 0),
+            "handoff": bool(state.get("handoff", False)),
         }
 
     def route_after_interpret(state: GuideState) -> str:
         route = state.get("route")
-        if route in ("search", "reference"):
+        if route in ("search", "reference", "tools"):
             return route
         return "finalize"
 
@@ -406,6 +660,7 @@ def build_guide_graph(
     builder.add_node("interpret", interpret_node)
     builder.add_node("search", search_node)
     builder.add_node("reference", reference_node)
+    builder.add_node("model_tools", model_tools_node)
     builder.add_node("finalize", finalize_node)
     builder.add_edge(START, "interpret")
     builder.add_conditional_edges(
@@ -414,10 +669,12 @@ def build_guide_graph(
         {
             "search": "search",
             "reference": "reference",
+            "tools": "model_tools",
             "finalize": "finalize",
         },
     )
     builder.add_edge("search", "finalize")
     builder.add_edge("reference", "finalize")
+    builder.add_edge("model_tools", "finalize")
     builder.add_edge("finalize", END)
     return builder.compile(checkpointer=checkpointer)

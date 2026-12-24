@@ -13,9 +13,16 @@ from fastapi.responses import JSONResponse
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
 from app.api.errors import install_error_handlers
-from app.agent import build_guide_graph, open_checkpoint_runtime
+from app.agent import (
+    FixtureGuideProvider,
+    GatewayGuideModelClient,
+    ToolLoopLimits,
+    build_guide_graph,
+    open_checkpoint_runtime,
+)
 from app.commerce import CatalogService, ProductBatchService, ProductDetailCache
 from app.core.config import Settings, get_settings
+from app.model_gateway import LocalConcurrencyGate, ModelGateway, ModelLedger
 from app.knowledge import (
     KnowledgeIndexer,
     KnowledgeRetrievalService,
@@ -171,8 +178,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             checkpoint_runtime = await open_checkpoint_runtime(active_settings)
             app.state.checkpoint_runtime = checkpoint_runtime
+            guide_model_client = None
+            if active_settings.model_mode == "fixture":
+                ledger = ModelLedger(session_factory)
+                gateway = ModelGateway(
+                    ledger,
+                    gate=LocalConcurrencyGate(
+                        global_limit=active_settings.llm_global_limit,
+                        tenant_limit=active_settings.llm_tenant_limit,
+                        user_limit=active_settings.llm_user_limit,
+                    ),
+                    model_mode=active_settings.model_mode,
+                    allow_paid_llm=active_settings.allow_paid_llm,
+                )
+                guide_model_client = GatewayGuideModelClient(
+                    ledger,
+                    gateway,
+                    FixtureGuideProvider(),
+                    None,
+                    budget_minor=active_settings.turn_model_budget_minor,
+                )
+                app.state.model_ledger = ledger
+                app.state.model_gateway = gateway
+            app.state.guide_model_client = guide_model_client
             guide_graph = build_guide_graph(
-                checkpoint_runtime.saver, session_factory
+                checkpoint_runtime.saver,
+                session_factory,
+                model_client=guide_model_client,
+                tool_limits=ToolLoopLimits(
+                    max_react_steps=active_settings.turn_max_react_steps,
+                    max_model_calls=active_settings.turn_max_llm_calls,
+                    max_tool_calls=active_settings.turn_max_tool_calls,
+                    max_retrieval_calls=active_settings.turn_max_retrieval_calls,
+                    turn_max_input_tokens=active_settings.turn_max_input_tokens,
+                    turn_max_output_tokens=active_settings.turn_max_output_tokens,
+                    model_input_tokens=active_settings.model_call_max_input_tokens,
+                    model_output_tokens=active_settings.model_call_max_output_tokens,
+                    deadline_sec=active_settings.turn_deadline_sec,
+                ),
+                hybrid_search=app.state.hybrid_search,
+                knowledge_retrieval=app.state.knowledge_retrieval,
+                knowledge_service=app.state.knowledge_service,
             )
             turn_service = TurnService(
                 session_factory=session_factory,

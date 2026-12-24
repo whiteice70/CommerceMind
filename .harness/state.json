@@ -1735,14 +1735,97 @@
       "next": "M3-02（BGE-M3/Milvus，F04）或 M5-03 需要跨进程配额与对账；M4-02 仍依赖 M3-04 等。复验：scripts/verify.py --task M4-01；--fault F01；--fault F25。"
     },
     "M4-02": {
-      "status": "pending",
-      "run_id": null,
-      "base_revision": null,
-      "changed_paths": [],
-      "checks": [],
-      "evidence": [],
+      "status": "passed",
+      "run_id": "20261224-110500-m4-02",
+      "base_revision": "b2975e9",
+      "changed_paths": [
+        "backend/app/agent/__init__.py",
+        "backend/app/agent/graph.py",
+        "backend/app/agent/model_loop.py",
+        "backend/app/agent/tool_loop.py",
+        "backend/app/agent/tools.py",
+        "backend/app/core/config.py",
+        "backend/app/main.py",
+        "backend/app/model_gateway/gateway.py",
+        "scripts/verify.py",
+        "tests/unit/test_tool_loop.py",
+        "tests/integration/test_m4_02_tool_loop_real.py",
+        ".harness/state.json",
+        ".harness/progress.md"
+      ],
+      "checks": [
+        {
+          "name": "doctor_core",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/doctor.py --target core --json",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-110500-m4-02/doctor.json",
+          "mode": "real-env"
+        },
+        {
+          "name": "verify_m4_02",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --task M4-02 --run-id 20261224-110500-m4-02",
+          "exit_code": 0,
+          "passed": 462,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-110500-m4-02/report.md",
+          "mode": "unit+integration"
+        },
+        {
+          "name": "verify_f02",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F02 --run-id 20261224-104500-f02",
+          "exit_code": 0,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-104500-f02/report.md",
+          "mode": "unit+integration+fault"
+        },
+        {
+          "name": "verify_f03",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F03 --run-id 20261224-105000-f03",
+          "exit_code": 0,
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-105000-f03/report.md",
+          "mode": "unit+integration+fault"
+        },
+        {
+          "name": "verify_f17",
+          "command": "D:/conda3/envs/commercemind/python.exe scripts/verify.py --fault F17 --run-id 20261224-105500-f17",
+          "exit_code": 0,
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0,
+          "report": ".harness/runs/20261224-105500-f17/report.md",
+          "mode": "integration+fault"
+        }
+      ],
+      "evidence": [
+        ".harness/runs/20261224-110500-m4-02/report.md",
+        ".harness/runs/20261224-110500-m4-02/report.json",
+        ".harness/runs/20261224-110500-m4-02/junit.xml",
+        ".harness/runs/20261224-110500-m4-02/pytest-output.txt",
+        ".harness/runs/20261224-110500-m4-02/doctor.json",
+        ".harness/runs/20261224-104500-f02/report.md",
+        ".harness/runs/20261224-104500-f02/report.json",
+        ".harness/runs/20261224-105000-f03/report.md",
+        ".harness/runs/20261224-105000-f03/report.json",
+        ".harness/runs/20261224-105500-f17/report.md",
+        ".harness/runs/20261224-105500-f17/report.json",
+        "backend/app/agent/tools.py",
+        "backend/app/agent/tool_loop.py",
+        "backend/app/agent/model_loop.py",
+        "backend/app/agent/graph.py",
+        "tests/unit/test_tool_loop.py",
+        "tests/integration/test_m4_02_tool_loop_real.py"
+      ],
       "blocker": null,
-      "next": "待开始；前置: M4-04, M4-01, M3-04"
+      "next": "M4-05（公开精确 FAQ 与授权隔离，F20/F23a）前置 M3-06+M4-02 已满足，或 M3-05（检索评估与 GPU 资源保护，F06a/F21/F22）前置 M3-04+M3-06 已满足；复验：scripts/verify.py --task M4-02、--fault F02、--fault F03、--fault F17。"
     },
     "M4-05": {
       "status": "pending",
